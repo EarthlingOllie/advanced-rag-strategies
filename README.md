@@ -20,11 +20,11 @@ It's also possible for large blocks with no natural separator to exceed the chun
 
 ## Semantically Enriched Chunking (semantically-enriched-chunking.py)
 
-With semantic enrichment, each chunk is passed to an LLM along with the wider context it sits within. 
+With semantic enrichment, each chunk is passed to an LLM along with the wider context it sits within, for enrichment with the wider context. 
 
 The advantage of this method is that the LLM identifies context missing from a chunk and re-enriches it with relevant context. 
 
-The disadvantage of this method is each chunk has additional processing overhead, passing it to an LLM, adds a latency and compute burden. 
+The disadvantage of this method is each chunk has additional processing overhead, passing each chunk to an LLM adds latency and compute burden at the time of ingestion. 
 
 ## Contextual Reranking (contextual-reranking.py)
 
@@ -38,7 +38,7 @@ A risk here is that the reranker cannot surface a better chunk never returned in
 
 ## Query Transformation (query-transformation.py)
 
-Query transformation is the method of modifying a query before embedding it in order to enrich it with context for more precise retrieval.  
+Query transformation is the method of modifying a query before embedding it in order to enrich it with context for more precise retrieval.
 
 The benefit of this is most clear with ambiguous queries such as 'How much is the allowance?'. When relevant context around the allowance is buried in the chat history, enriching the embedding query to 'How much is the on-call allowance for a firmware engineer?' means a more targeted comparison against the corpus.
 
