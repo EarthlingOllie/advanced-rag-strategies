@@ -5,7 +5,7 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-with open('handbook.md') as file:
+with open('../handbook.md') as file:
     text = file.read()
 
 sections = text.split('\n## ')

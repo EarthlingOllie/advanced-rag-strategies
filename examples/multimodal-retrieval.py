@@ -7,7 +7,7 @@ from pathlib import Path
 
 load_dotenv()
 
-image_paths = sorted(Path('images').glob('*.png'))
+image_paths = sorted(Path('../images').glob('*.png'))
 
 image_model = ImageEmbedding('Qdrant/clip-ViT-B-32-vision')
 text_model = TextEmbedding('Qdrant/clip-ViT-B-32-text')

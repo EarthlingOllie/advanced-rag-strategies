@@ -5,16 +5,28 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-with open('handbook.md') as file:
+with open('../handbook.md') as file:
     text = file.read()
 
 chunk_size = 300
-overlap = 75
+separators = ['\n## ', '\n### ', '\n\n', '. ']
 
-chunks = []
+def split(text, separators):
+    if len(text) <= chunk_size or not separators:
+        return [text]
 
-for i in range(0, len(text), chunk_size-overlap):
-    chunks.append(text[i:i+chunk_size])
+    chunks = []
+
+    for part in text.split(separators[0]):
+        for piece in split(part, separators[1:]):
+            if chunks and len(chunks[-1]) + len(piece) <= chunk_size:
+                chunks[-1] += separators[0] + piece
+            else:
+                chunks.append(piece)
+
+    return chunks
+
+chunks = split(text, separators)
 
 embedding_model = TextEmbedding()
 chunk_vectors = np.array(list(embedding_model.embed(chunks)))
@@ -22,11 +34,7 @@ chunk_vectors = np.array(list(embedding_model.embed(chunks)))
 question = 'How many days of vacation do I get?'
 query_vector = list(embedding_model.embed([question]))[0]
 
-top_k = 3
-scores = chunk_vectors @ query_vector
-top_indices = np.argsort(scores)[-top_k:]
-
-context = '\n\n'.join([chunks[i] for i in reversed(top_indices)])
+context = chunks[np.argmax(chunk_vectors @ query_vector)]
 
 client = Anthropic()
 
