@@ -6,9 +6,11 @@ readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
     "anthropic>=2.16.0",
+    "bm25s>=0.3.17",
     "fastembed>=0.9.1",
     "inspect-ai>=0.3.295",
     "litellm>=1.112.2",
+    "pystemmer>=3.1.0",
     "python-dotenv>=1.2.4",
     "qdrant-client>=1.20.0",
     "ragas>=0.4.4",

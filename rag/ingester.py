@@ -1,21 +1,28 @@
-import hashlib
-import pickle
-from litellm import completion, embedding
+import hashlib, os, pickle
+from litellm import completion, embedding, rerank
 from pathlib import Path
 from .strategy import Strategy
+from .chunkers import Chunker
 
 
 class Ingester:
+
+    def __init__(self, strategy: Strategy):
+        self._strategy = strategy
+
+    def _base(self, model: str) -> dict:
+        return {'api_base': os.getenv('INFINITY_API_BASE', 'https:localhost:7997')} if model.startswith('infinity/') else {}
+
     def ingest_document(self, document: str, strategy: Strategy):
         path = Path(f'cache/{hashlib.md5(document.encode()).hexdigest()}/{strategy.generate_index_key()}.pkl')
         if path.exists():
             with open(path, 'rb') as file:
                 return pickle.load(file)
 
-        chunks: list[str] = strategy.chunker(document, **dict(strategy.chunk_parameters))
+        chunks: list[str] = Chunker().chunk(document, strategy)
 
         enriched_chunks: list[str] = chunks
-        if strategy.enrich:
+        if strategy.enrich_chunks:
             enriched_chunks = self._enrich_semantically(document, chunks)
 
         index = {
@@ -35,14 +42,14 @@ class Ingester:
         for chunk in chunks:
             response = completion(
                 model='claude-haiku-5-5',
-                max_tokens=16000,
+                max_tokens=250,
                 messages=[{
-                    'type': 'text',
-                    'text': f'<document>\n{document}\n</document>',
+                    'role': 'system',
+                    'content': f'<document>\n{document}\n</document>\n\nWrite one or two sentences that situate the following chunk within the document and its section, the goal is to improve search retrieval. Answer only with those sentences.',
                     'cache_control': { 'type': 'ephemeral' },
                 }, {
-                    'type': 'text',
-                    'text': f'<chunk>\n{chunk}\n</chunk>\n\nWrite one or two sentences that situate this chunk within the document and its section, the goal is to improve search retrieval. Answer only with those sentences.'
+                    'role': 'user',
+                    'content': f'<chunk>\n{chunk}\n</chunk>'
                 }],
             )
 
@@ -52,8 +59,9 @@ class Ingester:
     def _embed_vectors(self, chunks: list[str]) -> list:
 
         response = embedding(
-            model='fastembed/BAAI/bge-small-en-v1.5',
-            input=chunks
+            model=self._strategy.embeddings_model,
+            input=chunks,
+            **self._base(self._strategy.embeddings_model)
         )
 
         return [embed['embedding'] for embed in response.data]

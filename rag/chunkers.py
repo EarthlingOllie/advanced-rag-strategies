@@ -1,36 +1,38 @@
-from enum import Enum, member
 
-def fixed_size(document: str, size: int, overlap: int) -> list[str]:
-    return [document[i:i + size] for i in range(0, len(document), size - overlap)]
+from rag.strategy import Strategy
+from .enums import ChunkerEnum
 
-def recursive_structurally_aware(document: str, separators: list[str], size: int) -> list[str]:
+class Chunker:
+    def chunk(self, document: str, strategy: Strategy) -> list[str]:
+        match(strategy.chunker):
+            case ChunkerEnum.FIXED_SIZE:
+                return self.fixed_size(document, strategy)
+            case ChunkerEnum.RECURSIVE_STRUCTURALLY_AWARE:
+                return self.recursive_structurally_aware(document, strategy)
+            case ChunkerEnum.BY_SECTION:
+                return self.by_section(document, strategy)
 
-    def split(doc: str, seps: list[str]) -> list[str]:
-        if len(doc) <= size or not seps:
-            return [doc]
+    def fixed_size(self, document: str, strategy: Strategy) -> list[str]:
+        return [document[i:i + strategy.size] for i in range(0, len(document), strategy.size - strategy.overlap)]
 
-        chunks: list[str] = []
-        pieces = (piece for part in doc.split(seps[0]) for piece in split(part, seps[1:]))
+    def recursive_structurally_aware(self, document: str, strategy: Strategy) -> list[str]:
 
-        for piece in pieces:
-            if chunks and len(chunks[-1]) + len(piece) <= size:
-                chunks[-1] += seps[0] + piece
-            else:
-                chunks.append(piece)
+        def split(doc: str, seps: tuple[str, ...]) -> list[str]:
+            if len(doc) <= strategy.size or not seps:
+                return [doc]
 
-        return chunks
+            chunks: list[str] = []
+            pieces = (piece for part in doc.split(seps[0]) for piece in split(part, seps[1:]))
 
-    return split(document, separators)
+            for piece in pieces:
+                if chunks and len(chunks[-1]) + len(piece) <= strategy.size:
+                    chunks[-1] += seps[0] + piece
+                else:
+                    chunks.append(piece)
 
-def by_section(document: str, separator: str = '\n## ') -> list[str]:
-    return document.split(separator)
+            return chunks
 
+        return split(document, strategy.separators)
 
-class Chunker(Enum):
-    FIXED_SIZE = member(fixed_size)
-    RECURSIVE_STRUCTURALLY_AWARE = member(recursive_structurally_aware)
-    BY_SECTION = member(by_section)
-
-    def __call__(self, document: str, **params) -> list[str]:
-        return self(document, **params)
-
+    def by_section(self, document: str, strategy: Strategy) -> list[str]:
+        return document.split(strategy.separators[0])

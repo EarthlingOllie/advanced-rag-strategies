@@ -1,17 +1,19 @@
 from dataclasses import dataclass
-from .chunkers import Chunker
+from .enums import ChunkerEnum, RetrieverEnum
 
 
 @dataclass(frozen=True)
 class Strategy:
-    chunker: Chunker = Chunker.FIXED_SIZE
-    chunk_parameters: tuple[tuple[str, object], ...] = ()
+    chunker: ChunkerEnum = ChunkerEnum.FIXED_SIZE
     size: int = 300
     overlap: int = 75
-    enrich: bool = False
-    retriever: str = 'dense'
-    rerank: bool = False
+    separators: tuple[str, ...] = ('\n## ', '\n### ', '\n', '. ')
+    enrich_chunks: bool = False
+    embeddings_model: str = 'fastembed/BAAI/bge-small-en-v1.5'
+    query_transform: str | None = None
+    retriever: RetrieverEnum = RetrieverEnum.DENSE
+    reranker_model: str | None = None
     k: int = 3
 
     def generate_index_key(self) -> str:
-        return f'c_{self.chunker}:s_{self.size}:o_{self.overlap}:e_{int(self.enrich)}'
+        return f'c_{str(self.chunker)}:s_{self.size}:o_{self.overlap}:e_{int(self.enrich_chunks)}'
