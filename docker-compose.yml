@@ -1,0 +1,7 @@
+services:
+  models:
+    build: ./models
+    ports: ['7997:7997']
+    healthcheck:
+      test: ['CMD', 'curl', '-f', 'http://localhost:7997/health']
+      interval: 10s
