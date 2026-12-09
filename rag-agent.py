@@ -1,6 +1,6 @@
 from dotenv import load_dotenv
-from litellm import completion
-from rag import Strategy, Retriever, ChunkerEnum, RetrieverEnum
+from rag import Strategy, Retriever, ChunkerEnum, RetrieverEnum, model_router
+
 
 load_dotenv()
 
@@ -24,12 +24,12 @@ def ask(question: str) -> str:
 
     context = '\n\n---\n\n'.join(retriever.retrieve(question))
 
-    response = completion(
+    response = model_router.completion(
         model='claude-haiku-5-5',
         max_tokens=1024,
         messages=[{
             'role': 'system',
-            'content': f'<context>{question}</context>\n\nQuestion: {question}',
+            'content': f'<context>{context}</context>\n\nQuestion: {question}',
         }]
     )
 

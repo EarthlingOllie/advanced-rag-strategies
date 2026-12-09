@@ -1,14 +1,11 @@
-import hashlib, os, pickle
-from litellm import completion, embedding
+import hashlib, pickle
 from pathlib import Path
-from .strategy import Strategy
 from .chunkers import Chunker
+from .model import model_router
+from .strategy import Strategy
 
 
 class Ingester:
-
-    def _base(self, model: str) -> dict:
-        return {'api_base': os.getenv('INFINITY_API_BASE', 'http://localhost:7997')} if model.startswith('infinity/') else {}
 
     def ingest_document(self, document: str, strategy: Strategy):
         path = Path(f'cache/{hashlib.md5(document.encode()).hexdigest()}/{strategy.generate_index_key()}.pkl')
@@ -37,7 +34,7 @@ class Ingester:
         enriched_chunks = []
 
         for chunk in chunks:
-            response = completion(
+            response = model_router.completion(
                 model='claude-haiku-5-5',
                 max_tokens=250,
                 messages=[{
@@ -55,10 +52,9 @@ class Ingester:
 
     def _embed_vectors(self, chunks: list[str], strategy: Strategy) -> list:
 
-        response = embedding(
+        response = model_router.embedding(
             model=strategy.embeddings_model,
-            input=chunks,
-            **self._base(strategy.embeddings_model)
+            input=chunks
         )
 
         return [embed['embedding'] for embed in response.data]

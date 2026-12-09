@@ -2,9 +2,10 @@ import bm25s
 import numpy as np
 import Stemmer
 
-from litellm import completion, embedding, rerank
+from litellm import rerank
 from .enums import RetrieverEnum
 from .ingester import Ingester
+from .model import model_router
 from .strategy import Strategy
 
 
@@ -78,16 +79,15 @@ class Retriever:
         return reciprocal_rank_fusion(self._dense(query), self._sparse(query))
 
     def _embed_query(self, query: str):
-        response = embedding(
+        response = model_router.embedding(
             model=self._strategy.embeddings_model,
             input=[query],
-            **Ingester()._base(self._strategy.embeddings_model)
         )
 
         return response.data[0]['embedding']
 
     def _transform_query(self, query: str) -> str:
-        response = completion(
+        response = model_router.completion(
             model='claude-haiku-5-5',
             max_tokens=200,
             messages=[{
