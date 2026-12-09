@@ -17,7 +17,7 @@ def bm25_tokenizer(texts: list[str]):
         show_progress=False
     )
 
-def reciprocal_rank_fusion(*rankings: list[str], rrf_k: int = 60) -> list[int]:
+def reciprocal_rank_fusion(*rankings: list[int], rrf_k: int = 60) -> list[int]:
     scores: dict[int, float] = {}
     for ranking in rankings:
         for rank, index in enumerate(ranking):
@@ -46,7 +46,7 @@ class Retriever:
         candidates = self._rank(query)[: self._strategy.k * 4 if self._strategy.reranker_model else self._strategy.k]
         if self._strategy.reranker_model is not None:
             candidates = self._rerank(query, candidates)
-        return [self.enriched_chunks[index] for index in candidates[:self._strategy.k]]
+        return [self.chunks[index] for index in candidates[:self._strategy.k]]
 
     def _rank(self, query: str) -> list[int]:
         match self._strategy.retriever:
