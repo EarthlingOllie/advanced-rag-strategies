@@ -28,7 +28,7 @@ class Retriever:
 
     def __init__(self, document: str, strategy: Strategy):
         self._strategy = strategy
-        index = Ingester(self._strategy).ingest_document(document, strategy)
+        index = Ingester().ingest_document(document, strategy)
         self.chunks: list[str] = index['chunks']
         self.enriched_chunks: list[str] = index['enriched_chunks']
         self.vectors: list = np.asarray(index['vectors'])
@@ -81,7 +81,7 @@ class Retriever:
         response = embedding(
             model=self._strategy.embeddings_model,
             input=[query],
-            **Ingester(self._strategy)._base(self._strategy.embeddings_model)
+            **Ingester()._base(self._strategy.embeddings_model)
         )
 
         return response.data[0]['embedding']

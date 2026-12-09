@@ -7,9 +7,6 @@ from .chunkers import Chunker
 
 class Ingester:
 
-    def __init__(self, strategy: Strategy):
-        self._strategy = strategy
-
     def _base(self, model: str) -> dict:
         return {'api_base': os.getenv('INFINITY_API_BASE', 'http://localhost:7997')} if model.startswith('infinity/') else {}
 
@@ -28,7 +25,7 @@ class Ingester:
         index = {
             'chunks': chunks,
             'enriched_chunks': enriched_chunks,
-            'vectors': self._embed_vectors(enriched_chunks)
+            'vectors': self._embed_vectors(enriched_chunks, strategy)
         }
 
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -56,12 +53,12 @@ class Ingester:
             enriched_chunks.append(f'{response.choices[0].message.content}\n\n{chunk}')
         return enriched_chunks
 
-    def _embed_vectors(self, chunks: list[str]) -> list:
+    def _embed_vectors(self, chunks: list[str], strategy: Strategy) -> list:
 
         response = embedding(
-            model=self._strategy.embeddings_model,
+            model=strategy.embeddings_model,
             input=chunks,
-            **self._base(self._strategy.embeddings_model)
+            **self._base(strategy.embeddings_model)
         )
 
         return [embed['embedding'] for embed in response.data]
