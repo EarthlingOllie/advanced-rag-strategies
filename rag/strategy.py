@@ -9,7 +9,7 @@ class Strategy:
     overlap: int = 75
     separators: tuple[str, ...] = ('\n## ', '\n### ', '\n', '. ')
     enrich_chunks: bool = False
-    embeddings_model: str = 'fastembed/BAAI/bge-small-en-v1.5'
+    embeddings_model: str = 'infinity/BAAI/bge-small-en-v1.5'
     query_transform: str | None = None
     retriever: RetrieverEnum = RetrieverEnum.DENSE
     reranker_model: str | None = None
