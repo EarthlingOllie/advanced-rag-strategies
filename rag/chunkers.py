@@ -11,6 +11,8 @@ class Chunker:
                 return self.recursive_structurally_aware(document, strategy)
             case ChunkerEnum.BY_SECTION:
                 return self.by_section(document, strategy)
+            case other:
+                raise ValueError(f'Unrecognised chunker: {other}')
 
     def fixed_size(self, document: str, strategy: Strategy) -> list[str]:
         return [document[i:i + strategy.size] for i in range(0, len(document), strategy.size - strategy.overlap)]
