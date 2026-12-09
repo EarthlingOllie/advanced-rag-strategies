@@ -19,4 +19,4 @@ class Strategy:
     k: int = 3
 
     def generate_index_key(self) -> str:
-        return f'em_{self.embeddings_model.replace('/', '_')}:c_{str(self.chunker)}:sz_{self.size}:o_{self.overlap}:sp_{hashlib.md5('-'.join(self.separators).encode()).hexdigest()[:8]}:e_{int(self.enrich_chunks)}'
+        return f'em_{self.embeddings_model.replace('/', '_')}:c_{str(self.chunker)}:sz_{self.size}:o_{self.overlap}:sp_{hashlib.md5(repr(self.separators).encode()).hexdigest()[:8]}:e_{int(self.enrich_chunks)}'
