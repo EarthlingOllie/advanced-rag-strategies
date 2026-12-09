@@ -20,7 +20,7 @@ def bm25_tokenizer(texts: list[str]):
 def reciprocal_rank_fusion(*rankings: list[int], rrf_k: int = 60) -> list[int]:
     scores: dict[int, float] = {}
     for ranking in rankings:
-        for rank, index in enumerate(ranking):
+        for rank, index in enumerate(ranking, start=1):
             scores[index] = scores.get(index, 0.0) + 1 / (rrf_k + rank)
     return sorted(scores, key=scores.get, reverse=True)
 
