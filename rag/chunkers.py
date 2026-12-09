@@ -29,7 +29,7 @@ class Chunker:
             pieces = (piece for part in doc.split(seps[0]) for piece in split(part, seps[1:]))
 
             for piece in pieces:
-                if chunks and len(chunks[-1]) + len(piece) <= strategy.size:
+                if chunks and len(chunks[-1]) + len(piece) + len(seps[0]) <= strategy.size:
                     chunks[-1] += seps[0] + piece
                 else:
                     chunks.append(piece)
@@ -39,4 +39,7 @@ class Chunker:
         return split(document, strategy.separators)
 
     def by_section(self, document: str, strategy: Strategy) -> list[str]:
-        return document.split(strategy.separators[0])
+        separator = strategy.separators[0]
+        marker = separator.lstrip('\n')
+        first, *sections = document.split(separator)
+        return [first] + [marker + section for section in sections]
