@@ -4,7 +4,7 @@ from rag import Strategy, Retriever, ChunkerEnum, RetrieverEnum, model_router
 
 load_dotenv()
 
-with open('handbook.md') as file_handle:
+with open('corpus/handbook.md') as file_handle:
     document = file_handle.read()
 
 strategy = Strategy(

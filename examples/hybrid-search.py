@@ -6,7 +6,7 @@ from qdrant_client.models import Distance, PointStruct, VectorParams, SparseVect
 
 load_dotenv()
 
-with open('../handbook.md') as file:
+with open('../corpus/handbook.md') as file:
     text = file.read()
 
 chunk_size = 500

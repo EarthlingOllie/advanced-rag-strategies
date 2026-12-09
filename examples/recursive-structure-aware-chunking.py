@@ -5,7 +5,7 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-with open('../handbook.md') as file:
+with open('../corpus/handbook.md') as file:
     text = file.read()
 
 chunk_size = 300
