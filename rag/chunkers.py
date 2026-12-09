@@ -6,13 +6,15 @@ class Chunker:
     def chunk(self, document: str, strategy: Strategy) -> list[str]:
         match(strategy.chunker):
             case ChunkerEnum.FIXED_SIZE:
-                return self.fixed_size(document, strategy)
+                chunks = self.fixed_size(document, strategy)
             case ChunkerEnum.RECURSIVE_STRUCTURALLY_AWARE:
-                return self.recursive_structurally_aware(document, strategy)
+                chunks = self.recursive_structurally_aware(document, strategy)
             case ChunkerEnum.BY_SECTION:
-                return self.by_section(document, strategy)
+                chunks = self.by_section(document, strategy)
             case other:
                 raise ValueError(f'Unrecognised chunker: {other}')
+
+        return [chunk for chunk in chunks if chunk.strip()]
 
     def fixed_size(self, document: str, strategy: Strategy) -> list[str]:
         return [document[i:i + strategy.size] for i in range(0, len(document), strategy.size - strategy.overlap)]
