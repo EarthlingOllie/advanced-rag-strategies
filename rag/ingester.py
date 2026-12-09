@@ -8,7 +8,8 @@ from .strategy import Strategy
 class Ingester:
 
     def ingest_document(self, document: str, strategy: Strategy):
-        path = Path(f'cache/{hashlib.md5(document.encode()).hexdigest()}/{strategy.generate_index_key()}.pkl')
+        project_dir = Path(__file__).resolve().parent.parent
+        path = Path(f'{project_dir}/cache/{hashlib.md5(document.encode()).hexdigest()}/{strategy.generate_index_key()}.pkl')
         if path.exists():
             with open(path, 'rb') as file:
                 return pickle.load(file)
