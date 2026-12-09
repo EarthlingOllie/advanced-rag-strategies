@@ -5,11 +5,11 @@ from inspect_ai.dataset import json_dataset
 from inspect_ai.scorer import model_graded_fact
 from inspect_ai.solver import generate, system_message
 
-from .solvers import retrieve_context
-from .strategies import STRATEGIES
+from solvers import retrieve_context
+from strategies import STRATEGIES
 
 SYSTEM_PROMPT = (
-    'Answer the question using only the provided context.',
+    'Answer the question using only the provided context.'
     'If the context does not contain the answer, say it is not stated in the handbook.'
 )
 
