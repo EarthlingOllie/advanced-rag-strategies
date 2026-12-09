@@ -63,7 +63,7 @@ class Retriever:
             top_n=self._strategy.k,
         )
 
-        return response.results
+        return [candidates[result['index']] for result in response.results]
 
     def _dense(self, query: str) -> list[int]:
         scores = self.vectors @ self._embed_query(query)

@@ -14,7 +14,7 @@ strategy = Strategy(
     retriever=RetrieverEnum.HYBRID,
     enrich_chunks=False,
     query_transform=None,
-    reranker_model=None,
+    reranker_model='infinity/cross-encoder/ms-marco-MiniLM-L-6-v2',
     k=5
 )
 
