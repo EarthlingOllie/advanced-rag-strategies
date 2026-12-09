@@ -29,11 +29,14 @@ def ask(question: str) -> str:
         max_tokens=1024,
         messages=[{
             'role': 'system',
-            'content': f'<context>{context}</context>\n\nQuestion: {question}',
+            'content': f'<context>{context}</context>',
+        }, {
+            'role': 'user',
+            'content': f'Question: {question}'
         }]
     )
 
     return response.choices[0].message.content
 
-
-print(ask('How many days of annual leave do I get?'))
+while True:
+    print(ask(input('Enter message: ')))

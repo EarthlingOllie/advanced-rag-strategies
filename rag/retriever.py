@@ -17,7 +17,7 @@ def bm25_tokenizer(texts: list[str]):
         show_progress=False
     )
 
-def reciprocal_rank_fusion(*rankings: list[str], rrf_k: int = 60):
+def reciprocal_rank_fusion(*rankings: list[str], rrf_k: int = 60) -> list[int]:
     scores: dict[int, float] = {}
     for ranking in rankings:
         for rank, index in enumerate(ranking):
@@ -46,36 +46,36 @@ class Retriever:
         candidates = self._rank(query)[: self._strategy.k * 4 if self._strategy.reranker_model else self._strategy.k]
         if self._strategy.reranker_model is not None:
             candidates = self._rerank(query, candidates)
-        return [self.chunks[index] for index, candidate in candidates[:self._strategy.k]]
+        return [self.enriched_chunks[index] for index in candidates[:self._strategy.k]]
 
-    def _rank(self, query: str) -> list[str]:
+    def _rank(self, query: str) -> list[int]:
         match self._strategy.retriever:
             case RetrieverEnum.DENSE: return self._dense(query)
             case RetrieverEnum.SPARSE: return self._sparse(query)
             case RetrieverEnum.HYBRID: return self._hybrid(query)
             case other: raise ValueError(f'Unrecognised retriever: {other}')
 
-    def _rerank(self, query: str, candidates: list[str]) -> list[str]:
+    def _rerank(self, query: str, candidates: list[int]) -> list[int]:
         response = rerank(
             model=self._strategy.reranker_model,
             query=query,
-            documents=candidates,
+            documents=[self.enriched_chunks[index] for index in candidates],
             top_n=self._strategy.k,
         )
 
         return response.results
 
-    def _dense(self, query: str) -> list[str]:
+    def _dense(self, query: str) -> list[int]:
         scores = self.vectors @ self._embed_query(query)
         return np.argsort(scores)[::-1].tolist()
 
-    def _sparse(self, query: str) -> list[str]:
+    def _sparse(self, query: str) -> list[int]:
         ids, _scores = self._bm25.retrieve(
             bm25_tokenizer([query]), k=len(self.enriched_chunks), show_progress=False
         )
         return ids[0].tolist()
 
-    def _hybrid(self, query: str) -> list[str]:
+    def _hybrid(self, query: str) -> list[int]:
         return reciprocal_rank_fusion(self._dense(query), self._sparse(query))
 
     def _embed_query(self, query: str):
