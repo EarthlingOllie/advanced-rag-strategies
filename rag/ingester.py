@@ -1,5 +1,5 @@
 import hashlib, os, pickle
-from litellm import completion, embedding, rerank
+from litellm import completion, embedding
 from pathlib import Path
 from .strategy import Strategy
 from .chunkers import Chunker
@@ -11,7 +11,7 @@ class Ingester:
         self._strategy = strategy
 
     def _base(self, model: str) -> dict:
-        return {'api_base': os.getenv('INFINITY_API_BASE', 'https:localhost:7997')} if model.startswith('infinity/') else {}
+        return {'api_base': os.getenv('INFINITY_API_BASE', 'http://localhost:7997')} if model.startswith('infinity/') else {}
 
     def ingest_document(self, document: str, strategy: Strategy):
         path = Path(f'cache/{hashlib.md5(document.encode()).hexdigest()}/{strategy.generate_index_key()}.pkl')
