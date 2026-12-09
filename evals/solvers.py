@@ -6,7 +6,7 @@ from rag import Strategy, Retriever
 
 HANDBOOK = Path(__file__).resolve().parent.parent / 'corpus' / 'handbook.md'
 CHUNK_SEPARATOR = '\n\n---\n\n'
-PROMPT_TEMPLATE = '<context>\n{context}</context>\n\nQuestion: {question}'
+PROMPT_TEMPLATE = '<context>\n{context}\n</context>\n\nQuestion: {question}'
 
 
 @solver
@@ -18,7 +18,7 @@ def retrieve_context(strategy: Strategy) -> Solver:
 
     async def solve(state: TaskState, generate: Generate) -> TaskState:
         question = state.input_text
-        chunks = await asyncio.to_thread(retriever.retrieve, state.input_text)
+        chunks = await asyncio.to_thread(retriever.retrieve, question)
         state.metadata['chunks'] = chunks
         state.user_prompt.text = PROMPT_TEMPLATE.format(
             context=CHUNK_SEPARATOR.join(chunks),

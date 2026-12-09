@@ -9,14 +9,14 @@ from solvers import retrieve_context
 from strategies import STRATEGIES
 
 SYSTEM_PROMPT = (
-    'Answer the question using only the provided context.'
+    'Answer the question using only the provided context. '
     'If the context does not contain the answer, say it is not stated in the handbook.'
 )
 
 @task
 def rag_eval(strategy: str = 'hybrid') -> Task:
     return Task(
-        dataset=json_dataset(f'{Path(__file__).resolve().parent.parent}/evals/data/handbook_qa.jsonl'),
+        dataset=json_dataset(f'{Path(__file__).resolve().parent}/data/handbook_qa.jsonl'),
         solver=[
             system_message(SYSTEM_PROMPT),
             retrieve_context(STRATEGIES[strategy]),
