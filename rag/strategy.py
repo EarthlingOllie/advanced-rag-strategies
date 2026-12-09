@@ -16,4 +16,4 @@ class Strategy:
     k: int = 3
 
     def generate_index_key(self) -> str:
-        return f'c_{str(self.chunker)}:s_{self.size}:o_{self.overlap}:e_{int(self.enrich_chunks)}'
+        return f'em_{self.embeddings_model}:c_{str(self.chunker)}:sz_{self.size}:o_{self.overlap}:sp_{'-'.join(self.separators)}:e_{int(self.enrich_chunks)}'
