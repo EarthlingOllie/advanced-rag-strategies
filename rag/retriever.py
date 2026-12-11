@@ -5,7 +5,7 @@ import Stemmer
 from litellm import rerank
 from .enums import RetrieverEnum
 from .ingester import Ingester
-from .model import model_router
+from .router import ROUTER
 from .strategy import Strategy
 
 
@@ -79,7 +79,7 @@ class Retriever:
         return reciprocal_rank_fusion(self._dense(query), self._sparse(query))
 
     def _embed_query(self, query: str):
-        response = model_router.embedding(
+        response = ROUTER.embedding(
             model=self._strategy.embeddings_model,
             input=[query],
         )
@@ -87,7 +87,7 @@ class Retriever:
         return response.data[0]['embedding']
 
     def _transform_query(self, query: str) -> str:
-        response = model_router.completion(
+        response = ROUTER.completion(
             model='claude-haiku-5-5',
             max_tokens=200,
             messages=[{

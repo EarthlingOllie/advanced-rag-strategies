@@ -1,3 +1,16 @@
+# Highly Configurable, Evaluated RAG Agent (rag-agent.py)
+
+In this repo is a RAG agent, drawing on the examples I have written out in the Advanced RAG Strategies below. It supports multiple chunking and retrieval strategies, as well as semantic enrichment, query transformation and reranking, all through a single configurable interface.
+
+## Stack 
+
+I've used LiteLLM to interface with the various models for embeddings, reranking and generation. I've also pulled in Inspect AI as the eval runner, and RAGAS as the metric scorer. 
+
+## Next
+- Give the agent access to a retrieval tool so it can run its own searches.
+- Implement metadata filtering to enable querying against subsets of the corpus.
+- Build out the eval data set against the test corpus.
+
 # Advanced RAG Strategies
 
 I decided to hand-write a number of retrieval strategies I've used in various projects as a way of demonstrating them in their simplest form.

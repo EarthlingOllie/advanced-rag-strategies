@@ -11,3 +11,4 @@ wheels/
 .env
 
 cache/*
+evals/logs/*

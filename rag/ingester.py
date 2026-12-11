@@ -1,7 +1,7 @@
 import hashlib, pickle
 from pathlib import Path
 from .chunkers import Chunker
-from .model import model_router
+from .router import ROUTER
 from .strategy import Strategy
 
 
@@ -35,7 +35,7 @@ class Ingester:
         enriched_chunks = []
 
         for chunk in chunks:
-            response = model_router.completion(
+            response = ROUTER.completion(
                 model='claude-haiku-5-5',
                 max_tokens=250,
                 messages=[{
@@ -53,7 +53,7 @@ class Ingester:
 
     def _embed_vectors(self, chunks: list[str], strategy: Strategy) -> list:
 
-        response = model_router.embedding(
+        response = ROUTER.embedding(
             model=strategy.embeddings_model,
             input=chunks
         )

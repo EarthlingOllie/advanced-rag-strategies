@@ -1,5 +1,5 @@
 from dotenv import load_dotenv
-from rag import Strategy, Retriever, ChunkerEnum, RetrieverEnum, model_router
+from rag import Strategy, Retriever, ChunkerEnum, RetrieverEnum, ROUTER
 
 
 load_dotenv()
@@ -24,7 +24,7 @@ def ask(question: str) -> str:
 
     context = '\n\n---\n\n'.join(retriever.retrieve(question))
 
-    response = model_router.completion(
+    response = ROUTER.completion(
         model='claude-haiku-5-5',
         max_tokens=1024,
         messages=[{

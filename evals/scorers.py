@@ -1,26 +1,118 @@
-from inspect_ai import scorer
-from inspect_ai.scorer import Scorer, Target, Score, mean, stderr
+import math
+from typing import Any
+
+from inspect_ai.scorer import Scorer, scorer, Target, Score, mean, stderr
 from inspect_ai.solver import TaskState
 
+from ragas.llms import llm_factory
+from ragas.metrics.collections import ContextRecall, ContextPrecisionWithReference, FactualCorrectness, Faithfulness
+
+from rag import ROUTER
+
+judge_llm = llm_factory('ragas-judge', provider='litellm', client=ROUTER.acompletion)
 
 @scorer(metrics=[mean(), stderr()])
-def evidence_hit_scorer() -> Scorer:
+def evidence_hit() -> Scorer:
     async def score(state: TaskState, target: Target) -> Score:
 
-        if not state.metadata['evidence']:
-            return Score.unscored(explanation='No evidence to retrieve, empty sample.')
+        if state.metadata.get('source') == 'ragas':
+            return Score.unscored(explanation='RAGAS Generated sample, no evidence quotes.')
+
+        if state.metadata.get('kind') == 'negative':
+            return Score.unscored(explanation='No evidence to retrieve, negative sample.')
+
+        if not state.metadata.get('evidence'):
+            return Score.unscored(
+                reason='invalid_sample',
+                explanation='Non-negative sample has no attached evidence.'
+            )
 
         evidence_matches: int = 0
         evidence_missing: list[str] = []
-        for evidence in state.metadata['evidence']:
-            if any(evidence in chunk for chunk in state.metadata['chunks']):
+        for evidence in state.metadata.get('evidence'):
+            if any(evidence in chunk for chunk in state.metadata.get('chunks')):
                 evidence_matches += 1
             else:
                 evidence_missing.append(evidence)
 
-        explanation = f'Found {evidence_matches}/{len(state.metadata['evidence'])}.'
+        explanation = f'Found {evidence_matches}/{len(state.metadata.get('evidence'))}.'
         if evidence_missing:
             explanation += f' Missing Evidence: {', '.join(evidence_missing)}'
 
-        return Score(value=evidence_matches / len(state.metadata['evidence']), explanation=explanation, metadata={})
+        return Score(value=evidence_matches / len(state.metadata.get('evidence')), explanation=explanation, metadata={})
     return score
+
+async def _ragas_score(metric: Any, **inputs: Any) -> Score:
+    try:
+        result = await metric.ascore(**inputs)
+    except Exception as error:
+        return Score.unscored(reason='grader_failed', explanation=f'{type(error).__name__}: {error}')
+
+    if result.value is None or math.isnan(result.value):
+        return Score.unscored(reason='scoring_failed', explanation='RAGAS returned no value.')
+
+    return Score(value=result.value)
+
+@scorer(metrics=[mean(), stderr()])
+def context_recall() -> Scorer:
+    metric = ContextRecall(llm=judge_llm)
+
+    async def score(state: TaskState, target: Target) -> Score:
+        if state.metadata.get('kind') == 'negative':
+            return Score.unscored(explanation='Nothing to score, negative sample.')
+
+        return await _ragas_score(
+            metric,
+            user_input=state.input_text,
+            retrieved_contexts=state.metadata.get('chunks'),
+            reference=target.text
+        )
+
+    return score
+
+@scorer(metrics=[mean(), stderr()])
+def context_precision() -> Scorer:
+    metric = ContextPrecisionWithReference(llm=judge_llm)
+
+    async def score(state: TaskState, target: Target) -> Score:
+        if state.metadata.get('kind') == 'negative':
+            return Score.unscored(explanation='Nothing to score, negative sample.')
+
+        return await _ragas_score(
+            metric,
+            user_input=state.input_text,
+            retrieved_contexts=state.metadata.get('chunks'),
+            reference=target.text
+        )
+
+    return score
+
+@scorer(metrics=[mean(), stderr()])
+def faithfulness() -> Scorer:
+    metric = Faithfulness(llm=judge_llm)
+
+    async def score(state: TaskState, target: Target) -> Score:
+        if state.metadata.get('kind') == 'negative':
+            return Score.unscored(explanation='Nothing to score, negative sample.')
+
+        return await _ragas_score(
+            metric,
+            user_input=state.input_text,
+            retrieved_contexts=state.metadata.get('chunks'),
+            response=state.output.completion
+        )
+
+    return score
+
+@scorer(metrics=[mean(), stderr()])
+def factual_correctness() -> Scorer:
+    metric = FactualCorrectness(llm=judge_llm)
+
+    async def score(state: TaskState, target: Target) -> Score:
+        return await _ragas_score(
+            metric,
+            response=state.output.completion,
+            reference=target.text
+        )
+    return score
+
