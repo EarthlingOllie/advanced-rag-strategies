@@ -28,7 +28,7 @@ uv run python evals/gate_cli.py run --stage retrieval --base-ref origin/main
 uv run python evals/gate_cli.py run --stage quality --base-ref origin/main
 ```
 
-Exit codes: `0` pass, `1` the gate fails (every failing sample or metric is printed with its baseline value, new value and tolerance), `2` an error (bad arguments, an incomplete run, logs that cannot be read). `--base-ref` applies the change-scope rule (a branch may change the eval datasets or the retrieval code, not both); leave it out to skip it.
+Exit codes: `0` pass, `1` the gate fails (every failing sample or metric is printed with its baseline value, new value and tolerance), `2` an error (bad arguments, an incomplete run, logs that cannot be read). `--base-ref` applies the change-scope rule (a branch may change the eval datasets or the retrieval code, not both); leave it out to skip it. With no committed baseline on the base (bootstrap), the rule does not apply and the run writes the first baseline.
 
 Logs go to `evals/logs/gate` (`--log-dir` to change). To re-check a finished run without re-running it, use `decide` with the same options:
 

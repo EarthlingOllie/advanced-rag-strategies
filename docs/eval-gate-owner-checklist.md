@@ -46,16 +46,16 @@ PRs that change no eval-relevant path still get a passing `eval-gate` (the job r
 
 ## 5. First baseline run
 
-There is no committed `evals/baseline.json` yet. The first gate run treats every sample and metric as new, so they all set their own baseline, the gate passes, and the bot commits the baseline to the PR branch.
+There is no committed `evals/baseline.json` yet. While `main` has none, every gate run is a bootstrap: both stages run, every sample and metric sets its own baseline (even a miss), the gate passes unless the run itself errors or the judge fails to score a sample, and the bot commits the first baseline to the PR branch. The rule that rejects a PR changing both `evals/data/` and retrieval code does not apply on bootstrap, because there is no baseline for a code regression to hide in. So the PR that introduces the gate can carry its dataset and retrieval-code changes together; no separate dataset PR is needed.
 
 - [ ] Do steps 1 to 3 first.
-- [ ] Open (or push to) a PR that changes an eval-relevant path. Its diff against `main` must not change both `evals/data/` and retrieval code (`rag/`, `corpus/`, `models/`, `evals/solvers.py`, `evals/strategies.py`); the gate rejects that combination. If the PR that introduces the gate does both, land the dataset changes in their own PR first.
+- [ ] Open (or push to) the PR. The run shows a "bootstrap run" notice.
 - [ ] Wait for the run to pass and push `Ratchet eval baseline`. The run on that commit should report "reusing the passing result of <parent sha>" and pass in a minute or two.
 - [ ] Review the baseline in the PR diff before merging: every sample has an evidence hit, quality means look plausible, both model IDs are recorded. A new sample that misses its evidence sets a baseline of its own miss; fix such samples before merging rather than lock them in.
 - [ ] Download the `eval-gate-logs-<sha>` artifact if you want to inspect individual samples (`uv run inspect view` on the unzipped logs).
 - [ ] Then add the ruleset (step 4).
 
-To re-baseline later, the rules in `CONTEXT.md` apply: a changed dataset re-baselines its quality metrics, a changed model ID re-baselines all quality metrics. Never edit `evals/baseline.json` by hand.
+To re-baseline later, the rules in `CONTEXT.md` apply: a changed dataset re-baselines its quality metrics, a changed model ID re-baselines all quality metrics. Never edit `evals/baseline.json` by hand, and never delete it: once `main` has a baseline, a PR without one fails the gate (`baseline_missing`) instead of bootstrapping again.
 
 ## 6. Dataset review
 
@@ -74,4 +74,4 @@ Generated (`evals/data/generated_qa.jsonl`), whose backfilled evidence is thin (
 - [ ] `gen-09`
 - [ ] `gen-16`
 
-For each, add or widen evidence quotes so they cover the whole target, or remove the sample. Do this in a dataset-only PR (no retrieval-code changes), ideally before the first baseline: a changed dataset after the baseline re-baselines that dataset's quality metrics, and a sample whose evidence changes is treated as new.
+For each, add or widen evidence quotes so they cover the whole target, or remove the sample. Ideally do this in the bootstrap PR, before its baseline merges. After `main` has a baseline, dataset changes need a dataset-only PR (no retrieval-code changes): a changed dataset re-baselines that dataset's quality metrics, and a sample whose evidence changes is treated as new.

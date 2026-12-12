@@ -1,6 +1,7 @@
 # Eval gate for the gated strategy (hybrid): the required `eval-gate` check on pull requests.
 #
-#   1. should-run   PRs that touch no eval-relevant path pass without running evals. This is an
+#   1. should-run   PRs that touch no eval-relevant path pass without running evals (edits to
+#                   this workflow or to evals/gate*.py count as eval-relevant). This is an
 #                   in-job filter, not a workflow-level `paths:`, so the required check always
 #                   reports instead of staying pending.
 #   2. precheck     dataset validation (evals/validation.py), before any eval.
@@ -9,6 +10,10 @@
 #                   artifact its run uploaded; `gate_cli.py reuse` accepts it only if it passed
 #                   and its baseline digest matches the committed baseline exactly.
 #   4. retrieval    evidence hit per sample, --write-baseline. A failure stops the job here.
+#   bootstrap       if the PR's base has no evals/baseline.json, both stages still run; every
+#                   sample and metric sets its own baseline, the gate passes, and the both-changed
+#                   rule (datasets + retrieval code) does not apply. The ratchet step then commits
+#                   the first baseline. gate_cli.py decides this from --base-ref.
 #   5. quality      the four quality metrics per dataset, ratcheting on top of step 4.
 #   6. ratchet      on a pass that changed evals/baseline.json, push a baseline-only bot commit
 #                   to the PR branch with the EVAL_GATE_PAT secret (a GITHUB_TOKEN push would not
@@ -190,6 +195,13 @@ jobs:
         with:
           path: cache
           key: rag-index-hybrid-${{ hashFiles('corpus/**', 'rag/**', 'evals/strategies.py', 'models/**', 'uv.lock') }}
+
+      - name: Bootstrap check
+        if: steps.plan.outputs.evaluate == 'true'
+        run: |
+          if ! git cat-file -e "${BASE_SHA}:evals/baseline.json" 2>/dev/null; then
+            echo "::notice title=eval-gate::No evals/baseline.json on the base: bootstrap run. Both stages run, everything sets its own baseline, and the bot commits the first baseline."
+          fi
 
       - name: Retrieval stage
         if: steps.plan.outputs.evaluate == 'true'

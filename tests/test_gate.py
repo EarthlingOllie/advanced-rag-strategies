@@ -182,10 +182,39 @@ def test_model_id_change_rebaselines_quality():
     assert decision.ratcheted_baseline.judge_model == 'anthropic/new-judge'
 
 
+BOOTSTRAP = ChangeContext(changed_paths=['rag/retriever.py'], base_has_baseline=False)
+
+
 def test_first_run_with_no_baseline_sets_the_baseline():
-    decision = decide(make_run(), Baseline.empty(), NO_CHANGE)
+    decision = decide(make_run(), Baseline.empty(), BOOTSTRAP)
     assert decision.verdict is Verdict.PASS
     assert decision.ratcheted_baseline == make_baseline()
+    assert decision.baseline_changed
+
+
+def test_bootstrap_sets_the_baseline_even_for_misses_across_both_stages():
+    retrieval = decide(retrieval_only(hits={'a': ev(0.0), 'b': ev(0.5)}), Baseline.empty(), BOOTSTRAP)
+    assert retrieval.verdict is Verdict.PASS
+    # The quality stage ratchets on top of what the retrieval stage wrote.
+    quality = decide(make_run(hits={'a': ev(0.0), 'b': ev(0.5)}), retrieval.ratcheted_baseline, BOOTSTRAP)
+    assert quality.verdict is Verdict.PASS
+    assert ratcheted(quality).evidence_hit['a'].value == 0.0
+    assert ratcheted(quality).quality == QUALITY
+    assert quality.ratcheted_baseline.judge_model == JUDGE
+
+
+def test_bootstrap_allows_datasets_and_retrieval_code_together():
+    change = replace(BOOTSTRAP, changed_paths=['evals/data/handbook_qa.jsonl', 'rag/retriever.py'])
+    for summary in (retrieval_only(), make_run()):
+        decision = decide(summary, Baseline.empty(), change)
+        assert decision.verdict is Verdict.PASS
+
+
+def test_removing_the_baseline_once_the_base_has_one_fails():
+    decision = decide(make_run(), Baseline.empty(), NO_CHANGE)
+    assert decision.verdict is Verdict.FAIL
+    [reason] = decision.reasons
+    assert reason.metric == 'baseline_missing'
 
 
 # --- change context ----------------------------------------------------------------
@@ -270,6 +299,12 @@ def test_baseline_round_trips_through_json():
     (['models/Dockerfile'], True),
     (['uv.lock'], True),
     (['pyproject.toml'], True),
+    (['evals/gate.py'], True),
+    (['evals/gate_cli.py'], True),
+    (['.github/workflows/eval-gate.yml'], True),
+    (['.github/workflows/models-image.yml'], True),
+    (['.github/workflows/other.yml'], False),
+    (['docs/eval-gate-owner-checklist.md'], False),
 ])
 def test_should_run_evals(paths, expected):
     assert should_run_evals(paths) is expected

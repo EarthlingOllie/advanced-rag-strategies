@@ -13,7 +13,13 @@ runs share the same pass/fail logic. Rules (issue #1, ADR-0001, ADR-0002):
   moves down except on a re-baseline.
 - Quality metrics re-baseline (take the new values, even lower ones) when the dataset's
   hash or the generation/judge model IDs change.
-- A change that touches both the eval datasets and the retrieval code is rejected.
+- A change that touches both the eval datasets and the retrieval code is rejected, except
+  on bootstrap.
+- Bootstrap: when the base branch has no committed baseline, there is nothing to compare
+  against, so both stages run, every sample and metric sets its own baseline, the gate
+  passes and writes the first baseline. The both-changed rejection does not apply, since
+  there is no re-baseline for a code regression to hide in. Once the base has a baseline,
+  a change that removes it fails the gate instead of bootstrapping again.
 - A bot commit that changes only the baseline reuses its parent's result when the
   parent passed with exactly the committed baseline.
 
@@ -39,8 +45,11 @@ BASELINE_PATH = 'evals/baseline.json'
 _EPSILON = 1e-9
 
 # Paths that make a PR run the evals; any other PR passes the gate without running them.
+# The gate's own code (evals/gate.py, gate_cli.py, run_summary.py, validation.py) is under
+# evals/; its workflows are listed so that an edit to the gate itself runs the evals.
+GATE_WORKFLOW_FILES = ('.github/workflows/eval-gate.yml', '.github/workflows/models-image.yml')
 TRIGGER_PREFIXES = ('rag/', 'evals/', 'corpus/', 'models/')
-TRIGGER_FILES = ('pyproject.toml', 'uv.lock', 'docker-compose.yml', '.python-version')
+TRIGGER_FILES = ('pyproject.toml', 'uv.lock', 'docker-compose.yml', '.python-version', *GATE_WORKFLOW_FILES)
 # A PR may change datasets or retrieval code, never both.
 DATASET_PREFIXES = ('evals/data/',)
 RETRIEVAL_CODE_PREFIXES = ('rag/', 'corpus/', 'models/')
@@ -108,6 +117,9 @@ class Baseline:
     @classmethod
     def empty(cls) -> 'Baseline':
         return cls()
+
+    def is_empty(self) -> bool:
+        return not any(self.strategies.values())
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -186,8 +198,13 @@ def should_run_evals(changed_paths: list[str]) -> bool:
 
 @dataclass(frozen=True)
 class ChangeContext:
-    """What the PR's head commit changes, and what the gate recorded for its parent."""
+    """What the PR's head commit changes, and what the gate recorded for its parent.
+
+    base_has_baseline: whether the base branch has a committed baseline. False is the
+    bootstrap: nothing to compare against, so the both-changed rejection does not apply.
+    """
     changed_paths: list[str] = field(default_factory=list)
+    base_has_baseline: bool = True
     head_is_bot: bool = False
     parent_passed: bool = False
     parent_baseline_digest: str | None = None
@@ -245,8 +262,15 @@ def decide(run_summary: RunSummary | None, baseline: Baseline, change: ChangeCon
     if change.can_reuse_parent():
         return Decision(Verdict.REUSE_PARENT, [], None)
 
+    if change.base_has_baseline and baseline.is_empty():
+        detail = (
+            f'the base branch has a committed baseline but this change has none at {BASELINE_PATH}; '
+            'restore it (the baseline is only ever written by the gate)'
+        )
+        return Decision(Verdict.FAIL, [Reason(None, None, 'baseline_missing', detail=detail)], None)
+
     datasets, code = change.dataset_paths(), change.retrieval_code_paths()
-    if datasets and code:
+    if change.base_has_baseline and datasets and code:
         detail = (
             'a PR may change the eval datasets or the retrieval code, not both; '
             f'datasets: {", ".join(datasets)}; retrieval code: {", ".join(code)}'

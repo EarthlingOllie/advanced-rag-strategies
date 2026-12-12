@@ -4,7 +4,7 @@ Terms used by the eval gate. Use them, as written here, in code names, CLI outpu
 
 ## Eval gate
 
-**Eval gate** — the required `eval-gate` check on pull requests to `main`. It runs the **retrieval stage**, then the **quality stage**, for the **gated strategy** only, and compares each against the **baseline**. A PR that touches none of the eval-relevant paths (retrieval code, eval code, corpus, models image, dependencies) reports the gate as passed without running evals.
+**Eval gate** — the required `eval-gate` check on pull requests to `main`. It runs the **retrieval stage**, then the **quality stage**, for the **gated strategy** only, and compares each against the **baseline**. A PR that touches none of the eval-relevant paths (retrieval code, eval code, corpus, models image, dependencies, the gate's own workflows) reports the gate as passed without running evals.
 
 **Gated strategy** — the one retrieval strategy the eval gate evaluates: `hybrid`. Every other strategy stays a research comparison run by hand (`evals/compare.py`).
 
@@ -33,6 +33,8 @@ The ratchet is asymmetric on purpose: without it, repeated within-tolerance drop
 - the generation or judge model ID changes: quality means are re-baselined for every dataset.
 
 A PR that changes both the eval datasets and the retrieval code is rejected, so a code regression can't hide inside a re-baseline.
+
+**Bootstrap** — a gate run on a PR whose base has no committed baseline. Both stages run, every sample and metric sets its own baseline, and the gate passes (judge failures still fail it). The both-changed rejection does not apply, since there is nothing to compare against. Once `main` has a baseline, a PR that removes it fails the gate rather than bootstrapping again.
 
 ## Datasets and metrics
 

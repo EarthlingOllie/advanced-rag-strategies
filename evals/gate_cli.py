@@ -20,6 +20,12 @@ incomplete run, logs that cannot be summarised).
 Changed paths come from `--changed-paths FILE` (one path per line, `-` for stdin) or
 `--base-ref REF` (`git diff --name-only REF...HEAD`); with neither, no change is assumed.
 
+Bootstrap: with `--base-ref`, the gate checks whether the base has a committed baseline
+(`git cat-file -e REF:evals/baseline.json`); without it, whether `--baseline` exists. With no
+baseline on the base, every sample and metric sets its own baseline, the gate passes, and
+the both-changed rejection does not apply (nothing to compare against). Once the base has a
+baseline, a change without one fails instead of bootstrapping again.
+
 `--result FILE` writes the verdict as JSON, including `baseline_digest`: the sha256 of the
 ratcheted baseline on a pass. CI records it on the commit so that a bot baseline-only commit
 can reuse this result (`reuse`) only when its committed baseline has exactly that digest.
@@ -70,6 +76,16 @@ def _changed_paths(args) -> list[str]:
     return []
 
 
+def _base_has_baseline(args) -> bool:
+    if args.base_ref:
+        found = subprocess.run(
+            ['git', 'cat-file', '-e', f'{args.base_ref}:{BASELINE_PATH}'],
+            cwd=ROOT, capture_output=True,
+        )
+        return found.returncode == 0
+    return Path(args.baseline).exists()
+
+
 def stage_model(stage: str) -> str:
     from rag.models import GENERATION_MODEL
     return RETRIEVAL_MODEL if stage == 'retrieval' else GENERATION_MODEL
@@ -112,7 +128,9 @@ def _decide_stage(args, logs: list) -> int:
     summary = summarize(logs)
     baseline_path = Path(args.baseline)
     baseline = load_baseline(baseline_path)
-    change = ChangeContext(changed_paths=_changed_paths(args))
+    change = ChangeContext(changed_paths=_changed_paths(args), base_has_baseline=_base_has_baseline(args))
+    if not change.base_has_baseline:
+        print('bootstrap: no committed baseline on the base; every sample and metric sets its own baseline')
     decision = decide(summary, baseline, change)
 
     for dataset, result in sorted(summary.datasets.items()):
