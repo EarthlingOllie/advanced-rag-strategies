@@ -1,0 +1,79 @@
+# Builds the Infinity models image (models/) and publishes it to GHCR, so the eval gate pulls a
+# prebuilt image instead of rebuilding torch and re-downloading models on every run.
+#
+# Tag: the git tree hash of models/ (`git rev-parse HEAD:models`). It changes only when the models
+# definition changes, so the eval gate can compute the same tag from its own checkout.
+# Also tagged `latest` on main. A PR that changes models/ builds the image without publishing it.
+name: models-image
+
+on:
+  push:
+    branches: [main]
+    paths: ['models/**']
+  pull_request:
+    paths: ['models/**']
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Rebuild and push even if the image for this models/ tree already exists
+        type: boolean
+        default: false
+
+concurrency:
+  group: models-image-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compute image name and tag
+        id: meta
+        run: |
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          repo="${GITHUB_REPOSITORY#*/}"
+          image="ghcr.io/${owner}/${repo,,}-models"
+          echo "image=${image}" >> "$GITHUB_OUTPUT"
+          echo "tag=$(git rev-parse HEAD:models)" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check whether this models/ tree is already published
+        id: exists
+        if: github.event_name != 'pull_request'
+        run: |
+          if [ "${{ inputs.force }}" != "true" ] \
+             && docker manifest inspect "${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag }}" >/dev/null 2>&1; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+            echo "Image for models/ tree ${{ steps.meta.outputs.tag }} already published; skipping build."
+          else
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: docker/setup-buildx-action@v3
+        if: steps.exists.outputs.found != 'true'
+
+      - name: Build (and push on main / manual runs)
+        if: steps.exists.outputs.found != 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: models
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: |
+            ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag }}
+            ${{ (github.event_name != 'pull_request' && github.ref == 'refs/heads/main') && format('{0}:latest', steps.meta.outputs.image) || '' }}
+
