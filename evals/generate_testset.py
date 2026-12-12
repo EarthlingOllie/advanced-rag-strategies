@@ -1,4 +1,5 @@
 import json, re
+from collections.abc import Callable
 from pathlib import Path
 
 from dotenv import load_dotenv, find_dotenv
@@ -6,10 +7,8 @@ from dotenv import load_dotenv, find_dotenv
 load_dotenv(find_dotenv(usecwd=True))
 
 from ragas.embeddings import BaseRagasEmbedding
-from ragas.llms import llm_factory
-from ragas.testset import TestsetGenerator
-from ragas.testset.synthesizers import MultiHopSpecificQuerySynthesizer, SingleHopSpecificQuerySynthesizer
 
+from evidence import MAX_ATTEMPTS, extract_evidence, router_complete
 from rag import ROUTER
 
 EVALS = Path(__file__).resolve().parent
@@ -38,13 +37,54 @@ class RouterEmbeddings(BaseRagasEmbedding):
         return response.data[0]['embedding']
 
 
+def build_samples(
+    rows: list[dict],
+    corpus_text: str,
+    complete: Callable[[str], str] = router_complete,
+    max_attempts: int = MAX_ATTEMPTS,
+) -> list[dict]:
+    """Turn RAGAS rows into dataset samples with evidence; rows with no valid evidence are dropped."""
+    samples: list[dict] = []
+    for row in rows:
+        kind = 'single' if row['synthesizer_name'].startswith('single_hop') else 'multi'
+        evidence = extract_evidence(
+            question=row['user_input'],
+            answer=row['reference'],
+            reference_contexts=row['reference_contexts'],
+            kind=kind,
+            corpus_text=corpus_text,
+            complete=complete,
+            max_attempts=max_attempts,
+        )
+        if not evidence:
+            print(f'Dropped sample with no valid evidence: {row["user_input"]!r}')
+            continue
+        samples.append({
+            'id': f'gen-{len(samples) + 1:02d}',
+            'input': row['user_input'],
+            'target': row['reference'],
+            'metadata': {
+                'kind': kind,
+                'source': 'ragas',
+                'evidence': evidence,
+                'reference_contexts': row['reference_contexts'],
+            }
+        })
+    return samples
+
+
 def main() -> None:
+    from ragas.llms import llm_factory
+    from ragas.testset import TestsetGenerator
+    from ragas.testset.synthesizers import MultiHopSpecificQuerySynthesizer, SingleHopSpecificQuerySynthesizer
+
+    corpus_text = HANDBOOK.read_text()
     llm = llm_factory('ragas-judge', provider='litellm', client=ROUTER.acompletion, max_tokens=4096)
     embeddings = RouterEmbeddings(model='infinity/BAAI/bge-small-en-v1.5')
     generator = TestsetGenerator(llm=llm, embedding_model=embeddings)
 
     testset = generator.generate_with_chunks(
-        chunks=split_sections(HANDBOOK.read_text()),
+        chunks=split_sections(corpus_text),
         testset_size=TESTSET_SIZE,
         query_distribution=[
             (SingleHopSpecificQuerySynthesizer(llm=llm), 0.75),
@@ -52,21 +92,11 @@ def main() -> None:
         ]
     )
 
+    samples = build_samples(testset.to_list(), corpus_text)
     with OUTPUT.open('w') as file_handle:
-        for index, row in enumerate(testset.to_list(), start=1):
-            sample = {
-                'id': f'gen-{index:02d}',
-                'input': row['user_input'],
-                'target': row['reference'],
-                'metadata': {
-                    'kind': 'single' if row['synthesizer_name'].startswith('single_hop') else 'multi',
-                    'source': 'ragas',
-                    'evidence': [],
-                    'reference_contexts': row['reference_contexts'],
-                }
-            }
+        for sample in samples:
             file_handle.write(json.dumps(sample) + '\n')
-    print(f'Wrote {TESTSET_SIZE} samples to {OUTPUT}')
+    print(f'Wrote {len(samples)} of {TESTSET_SIZE} samples to {OUTPUT}')
 
 if __name__ == '__main__':
     main()
