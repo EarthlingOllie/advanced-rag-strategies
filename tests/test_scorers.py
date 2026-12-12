@@ -69,3 +69,31 @@ def test_judge_failures_surface_as_unscored(outcome, reason):
 
 def test_judge_value_passes_through():
     assert asyncio.run(scorers._ragas_score(_Metric(0.75))).value == 0.75
+
+
+def test_judge_runs_at_temperature_zero():
+    """The judge call that reaches the provider carries temperature 0 (litellm is mocked)."""
+    from unittest import mock
+
+    from pydantic import BaseModel
+
+    from rag.models import JUDGE_MODEL, JUDGE_TEMPERATURE
+
+    class Answer(BaseModel):
+        text: str
+
+    calls = []
+
+    async def fake_acompletion(*args, **kwargs):
+        calls.append(kwargs)
+        return litellm.ModelResponse(
+            model=kwargs.get('model'),
+            choices=[{'message': {'role': 'assistant', 'content': '{"text": "ok"}'}}],
+        )
+
+    with mock.patch('litellm.acompletion', fake_acompletion):
+        result = asyncio.run(scorers.judge_llm.agenerate('Say ok.', Answer))
+
+    assert JUDGE_TEMPERATURE == 0
+    assert result.text == 'ok'
+    assert calls and all(c['temperature'] == 0 and c['model'] == JUDGE_MODEL for c in calls)

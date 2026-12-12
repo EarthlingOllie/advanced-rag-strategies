@@ -3,7 +3,7 @@
 Rules:
 - every evidence quote is an exact substring of the corpus;
 - negative samples carry no evidence;
-- other hand-written samples carry evidence (generated samples may not have it yet);
+- every other sample carries evidence, hand-written or generated;
 - multi samples quote evidence from at least two corpus sections, where a quote's
   section is the nearest heading before its first occurrence in the corpus;
 - each kind has at least `min_per_kind` samples (5 for the hand-written dataset).
@@ -19,8 +19,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 KINDS = ('single', 'multi', 'trap', 'negative')
-GENERATED_SOURCE = 'ragas'
-
 # Minimum samples per kind, by dataset. Generated datasets have no minimum.
 MIN_PER_KIND = {'handbook_qa': 5, 'generated_qa': 0}
 
@@ -78,7 +76,6 @@ def validate(samples: list[dict], corpus_text: str, min_per_kind: int = 0) -> li
         metadata = sample.get('metadata') or {}
         kind = metadata.get('kind')
         evidence = metadata.get('evidence') or []
-        generated = metadata.get('source') == GENERATED_SOURCE
 
         def problem(rule: str, message: str) -> None:
             problems.append(Problem(sample_id, rule, message))
@@ -98,8 +95,8 @@ def validate(samples: list[dict], corpus_text: str, min_per_kind: int = 0) -> li
         if kind == 'negative':
             if evidence:
                 problem('negative_has_evidence', 'negative samples must carry no evidence')
-        elif not evidence and not generated:
-            problem('missing_evidence', 'non-negative hand-written samples must carry evidence')
+        elif not evidence:
+            problem('missing_evidence', 'non-negative samples must carry evidence')
 
         if kind == 'multi' and evidence:
             sections = {section_of(quote, corpus_text) for quote in evidence if quote in corpus_text}

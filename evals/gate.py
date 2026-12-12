@@ -30,6 +30,8 @@ from typing import Any
 
 TOLERANCE = 0.05
 GATED_STRATEGY = 'hybrid'
+# The datasets both gate stages run on, for the gated strategy.
+GATE_DATASETS = ('handbook_qa', 'generated_qa')
 QUALITY_METRICS = ('context_recall', 'context_precision', 'faithfulness', 'factual_correctness')
 BASELINE_PATH = 'evals/baseline.json'
 

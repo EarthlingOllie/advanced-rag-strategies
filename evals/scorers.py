@@ -8,8 +8,9 @@ from ragas.llms import llm_factory
 from ragas.metrics.collections import ContextRecall, ContextPrecisionWithReference, FactualCorrectness, Faithfulness
 
 from rag import ROUTER
+from rag.models import JUDGE_TEMPERATURE
 
-judge_llm = llm_factory('ragas-judge', provider='litellm', client=ROUTER.acompletion)
+judge_llm = llm_factory('ragas-judge', provider='litellm', client=ROUTER.acompletion, temperature=JUDGE_TEMPERATURE)
 
 @scorer(metrics=[mean(), stderr()])
 def evidence_hit() -> Scorer:

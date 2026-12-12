@@ -1,8 +1,6 @@
 """Dataset validation: the fast precheck that runs before any eval (WU1)."""
 from pathlib import Path
 
-import pytest
-
 from validation import KINDS, load_samples, section_of, validate, validate_files
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -90,8 +88,13 @@ def test_hand_written_non_negative_without_evidence_is_rejected():
     assert rules(validate(samples, CORPUS)) == {('t', 'missing_evidence')}
 
 
-def test_generated_sample_without_evidence_is_allowed():
+def test_generated_non_negative_without_evidence_is_rejected():
     samples = full_set() + [sample('g', 'single', [], source='ragas')]
+    assert rules(validate(samples, CORPUS)) == {('g', 'missing_evidence')}
+
+
+def test_generated_negative_without_evidence_is_allowed():
+    samples = full_set() + [sample('g', 'negative', [], source='ragas')]
     assert validate(samples, CORPUS) == []
 
 
@@ -123,9 +126,4 @@ def test_committed_datasets_have_valid_evidence():
 
 def test_committed_datasets_pass_full_precheck():
     """The CI precheck, including the minimum count per kind in handbook_qa (5 each)."""
-    problems = validate_files(ROOT)
-    if any(p.rule == 'too_few_samples' for p in problems) and len(
-        load_samples(ROOT / 'evals' / 'data' / 'handbook_qa.jsonl')
-    ) < 4 * 5:
-        pytest.xfail('handbook_qa has not been grown to 5 samples per kind yet (WU4)')
-    assert problems == []
+    assert validate_files(ROOT) == []

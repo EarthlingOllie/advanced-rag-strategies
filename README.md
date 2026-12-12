@@ -11,6 +11,35 @@ I've used LiteLLM to interface with the various models for embeddings, reranking
 - Implement metadata filtering to enable querying against subsets of the corpus.
 - Build out the eval data set against the test corpus.
 
+## Running the eval gate locally
+
+The `eval-gate` check on pull requests evaluates the gated strategy (`hybrid`) in two stages against the committed baseline (`evals/baseline.json`); see `CONTEXT.md` and `docs/adr/` for the rules. The same CLI runs it locally, with the same pass/fail logic.
+
+Prerequisites: `uv sync`, the models service (`docker compose up -d models`, serving embeddings on `localhost:7997`) and, for the quality stage only, `ANTHROPIC_API_KEY`. The quality stage calls the generation and judge models (pinned in `rag/models.py`), so it costs money; the retrieval stage makes no model calls.
+
+```bash
+# 0. Dataset precheck (fast, no services needed)
+uv run python evals/validation.py
+
+# 1. Retrieval stage: evidence hit per sample. Stop here if it fails.
+uv run python evals/gate_cli.py run --stage retrieval --base-ref origin/main
+
+# 2. Quality stage: the four quality metrics per dataset, plus judge failures.
+uv run python evals/gate_cli.py run --stage quality --base-ref origin/main
+```
+
+Exit codes: `0` pass, `1` the gate fails (every failing sample or metric is printed with its baseline value, new value and tolerance), `2` an error (bad arguments, an incomplete run, logs that cannot be read). `--base-ref` applies the change-scope rule (a branch may change the eval datasets or the retrieval code, not both); leave it out to skip it.
+
+Logs go to `evals/logs/gate` (`--log-dir` to change). To re-check a finished run without re-running it, use `decide` with the same options:
+
+```bash
+uv run python evals/gate_cli.py decide --stage quality --log-dir evals/logs/gate
+```
+
+On a pass, `--write-baseline [PATH]` writes the ratcheted baseline (over `evals/baseline.json` by default, or to `PATH` to preview it). In CI the baseline is only ever written this way, never by hand. Run the retrieval stage with `--write-baseline` before the quality stage so that the quality stage ratchets on top of it. `--result FILE` writes the verdict as JSON, including `baseline_digest`, which lets CI reuse a passing parent's result for the bot's baseline-only commit (`gate_cli.py reuse`).
+
+The unit tests need none of the services: `uv run pytest`. They read saved Inspect logs from `tests/fixtures/logs`, which `uv run python tests/fixtures/make_logs.py` regenerates offline.
+
 # Advanced RAG Strategies
 
 I decided to hand-write a number of retrieval strategies I've used in various projects as a way of demonstrating them in their simplest form.

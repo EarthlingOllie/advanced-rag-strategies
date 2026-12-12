@@ -47,7 +47,12 @@ def _run(errors):
     async def call():
         return await ROUTER.acompletion(model='ragas-judge', messages=[{'role': 'user', 'content': 'q'}])
 
-    with mock.patch('litellm.acompletion', fake_acompletion), mock.patch.object(ROUTER, 'retry_after', 0):
+    # No cooldowns: a deployment cooled down here would refuse later tests' judge calls.
+    with (
+        mock.patch('litellm.acompletion', fake_acompletion),
+        mock.patch.object(ROUTER, 'retry_after', 0),
+        mock.patch.object(ROUTER, 'disable_cooldowns', True),
+    ):
         try:
             return asyncio.run(call()), calls
         except Exception as error:
