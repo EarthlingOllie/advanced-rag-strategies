@@ -1,5 +1,6 @@
 # Eval gate for the gated strategy (hybrid): the required `eval-gate` check on pull requests.
 #
+# Job `eval-gate` (runs the PR's code; never holds EVAL_GATE_PAT):
 #   1. should-run   PRs that touch no eval-relevant path pass without running evals (edits to
 #                   this workflow or to evals/gate*.py count as eval-relevant). This is an
 #                   in-job filter, not a workflow-level `paths:`, so the required check always
@@ -7,17 +8,26 @@
 #   2. precheck     dataset validation (evals/validation.py), before any eval.
 #   3. reuse        if the head commit is the baseline bot's, reuse the parent commit's result
 #                   (ADR-0001). The parent's result is the `eval-gate-result-<parent sha>`
-#                   artifact its run uploaded; `gate_cli.py reuse` accepts it only if it passed
-#                   and its baseline digest matches the committed baseline exactly.
-#   4. retrieval    evidence hit per sample, --write-baseline. A failure stops the job here.
+#                   artifact uploaded by an eval-gate.yml `pull_request` run of this repo's PR
+#                   branch; `gate_cli.py reuse` accepts it only if it passed and its baseline
+#                   digest matches the committed baseline exactly.
+#   4. retrieval    evidence hit per sample against the BASE's evals/baseline.json (never the
+#                   PR's own), writing the ratcheted baseline. A failure stops the job here.
 #   bootstrap       if the PR's base has no evals/baseline.json, both stages still run; every
 #                   sample and metric sets its own baseline, the gate passes, and the both-changed
-#                   rule (datasets + retrieval code) does not apply. The ratchet step then commits
-#                   the first baseline. gate_cli.py decides this from --base-ref.
-#   5. quality      the four quality metrics per dataset, ratcheting on top of step 4.
-#   6. ratchet      on a pass that changed evals/baseline.json, push a baseline-only bot commit
-#                   to the PR branch with the EVAL_GATE_PAT secret (a GITHUB_TOKEN push would not
-#                   trigger this workflow, leaving the required check pending on the new head).
+#                   rule (datasets + retrieval code) does not apply. gate_cli.py decides this
+#                   from --base-ref.
+#   5. quality      the four quality metrics per dataset, ratcheting on top of step 4's output.
+#   6. ratchet?     on a pass that changed evals/baseline.json, upload the new baseline as an
+#                   artifact for the next job. Loop guard: never when the head is a bot commit.
+#
+# Job `ratchet-baseline` (holds EVAL_GATE_PAT; runs no PR code): a fresh checkout of the PR
+# head, the baseline artifact copied in, a check that nothing else changed, and a baseline-only
+# bot commit pushed to the PR branch. A GITHUB_TOKEN push would not trigger this workflow,
+# leaving the required check pending on the new head.
+#
+# Job `index-cache` (pushes to main only): builds the vector indexes and saves them to the
+# Actions cache under main's scope, which every PR can restore from.
 #
 # Exit codes of gate_cli.py: 0 pass, 1 gate failure, 2 error. Owner set-up (secrets, ruleset,
 # GHCR access): docs/eval-gate-owner-checklist.md. Rules: CONTEXT.md and docs/adr/.
@@ -25,43 +35,59 @@ name: eval-gate
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened]
+    # `edited`: only a base-branch change re-runs the gate (see `ignored` below).
+    types: [opened, synchronize, reopened, edited]
+  # The merge queue is not supported (see the checklist); this trigger makes the check report
+  # instead of staying pending if a queue is ever switched on.
+  merge_group:
+  push:
+    branches: [main]
 
+# A PR edit that does not change the base (title, body) is ignored: its jobs are skipped under a
+# different check name, so it neither cancels a running gate nor reports a skipped `eval-gate`.
 concurrency:
-  group: eval-gate-${{ github.event.pull_request.number }}
+  group: >-
+    eval-gate-${{ github.event.pull_request.number || github.ref }}${{
+    (github.event.action == 'edited' && !github.event.changes.base) && format('-ignored-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 
 env:
-  # The baseline bot's identity. The reuse path requires the head commit to be authored by it.
+  # The baseline bot's identity. The reuse path requires the head commit to be authored and
+  # committed by it, with a single parent.
   BOT_NAME: eval-gate-bot
   BOT_EMAIL: eval-gate-bot@users.noreply.github.com
-  HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-  BASE_SHA: ${{ github.event.pull_request.base.sha }}
+  HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
+  BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
   RESULT_FILE: eval-gate-result.json
   INFINITY_API_BASE: http://localhost:7997
 
 jobs:
   eval-gate:
-    name: eval-gate
+    name: >-
+      ${{ (github.event_name == 'push' || (github.event.action == 'edited' && !github.event.changes.base))
+      && 'eval-gate (not run)' || 'eval-gate' }}
+    if: github.event_name != 'push' && !(github.event.action == 'edited' && !github.event.changes.base)
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
       contents: read
       packages: read   # pull the models image from GHCR
-      actions: read    # find and download the parent commit's result artifact
+      actions: read    # find and download the parent's result and the models image record
+    outputs:
+      push: ${{ steps.ratchet.outputs.push }}
     steps:
       # The PR head itself (not the merge commit): it is what a bot commit is pushed on top of.
       # Branches must be up to date with main, so head and merge commit agree on everything gated.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ env.HEAD_SHA }}
           fetch-depth: 0
           persist-credentials: false
 
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           enable-cache: true
 
@@ -75,6 +101,9 @@ jobs:
           echo "run=${run}" >> "$GITHUB_OUTPUT"
           if [ "$run" != "true" ]; then
             echo "::notice title=eval-gate::No eval-relevant paths changed; the gate passes without running evals."
+          elif [ "$GITHUB_EVENT_NAME" = "merge_group" ]; then
+            echo "::error title=eval-gate::The merge queue is not supported for eval-relevant changes: the gate ratchets the baseline on the PR branch. Merge without the queue (docs/eval-gate-owner-checklist.md)."
+            exit 1
           fi
 
       - name: Validate datasets (precheck)
@@ -86,7 +115,10 @@ jobs:
         if: steps.scope.outputs.run == 'true'
         run: |
           author=$(git log -1 --format=%ae HEAD)
-          if [ "$author" = "$BOT_EMAIL" ] && git rev-parse --verify --quiet HEAD^ >/dev/null; then
+          committer=$(git log -1 --format=%ce HEAD)
+          # `<sha> <parent>...`: exactly one parent, so merge commits never count as the bot's.
+          words=$(git rev-list --parents -n1 HEAD | wc -w)
+          if [ "$author" = "$BOT_EMAIL" ] && [ "$committer" = "$BOT_EMAIL" ] && [ "$words" -eq 2 ]; then
             echo "head_is_bot=true" >> "$GITHUB_OUTPUT"
             echo "parent=$(git rev-parse HEAD^)" >> "$GITHUB_OUTPUT"
           else
@@ -94,28 +126,38 @@ jobs:
           fi
 
       # The parent's result is the artifact named after the parent's sha, uploaded by its run
-      # before it pushed this commit. Artifacts are looked up by name, so this does not depend on
-      # how the parent's run ended (it is usually cancelled by this run's concurrency group).
+      # before it handed the baseline to the ratchet job. Only an artifact from an eval-gate.yml
+      # `pull_request` run of this repo's PR branch counts; the newest such run wins.
       - name: Fetch the parent commit's result
         id: parent
         if: steps.bot.outputs.head_is_bot == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           PARENT_SHA: ${{ steps.bot.outputs.parent }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
         run: |
           name="eval-gate-result-${PARENT_SHA}"
-          run_id=$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=${name}&per_page=100" \
-            --jq "[.artifacts[] | select(.expired | not) | select(.workflow_run.head_sha == \"${PARENT_SHA}\")]
-                  | sort_by(.created_at) | last | .workflow_run.id // empty")
-          if [ -z "$run_id" ]; then
-            echo "::warning title=eval-gate::No result artifact for parent ${PARENT_SHA}; running the evals."
-            echo "found=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          mkdir -p "$RUNNER_TEMP/parent"
-          gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name "$name" --dir "$RUNNER_TEMP/parent"
-          echo "found=true" >> "$GITHUB_OUTPUT"
-          echo "result=$RUNNER_TEMP/parent/${RESULT_FILE}" >> "$GITHUB_OUTPUT"
+          run_ids=$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=${name}&per_page=100" \
+            | jq -r --arg sha "$PARENT_SHA" '[.artifacts[] | select(.expired | not)
+                | select(.workflow_run.head_sha == $sha)] | sort_by(.created_at) | reverse
+                | .[].workflow_run.id')
+          for run_id in $run_ids; do
+            if gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}" \
+                | jq -e --arg repo "$GITHUB_REPOSITORY" --arg branch "$HEAD_REF" '
+                    (.path | sub("@.*$"; "")) == ".github/workflows/eval-gate.yml"
+                    and .event == "pull_request"
+                    and .head_repository.full_name == $repo
+                    and .head_branch == $branch' >/dev/null; then
+              mkdir -p "$RUNNER_TEMP/parent"
+              gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name "$name" --dir "$RUNNER_TEMP/parent"
+              echo "found=true" >> "$GITHUB_OUTPUT"
+              echo "result=$RUNNER_TEMP/parent/${RESULT_FILE}" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "::warning title=eval-gate::Ignoring ${name} from run ${run_id}: not an eval-gate.yml pull_request run of ${HEAD_REF} in this repo."
+          done
+          echo "::warning title=eval-gate::No usable result artifact for parent ${PARENT_SHA}; running the evals."
+          echo "found=false" >> "$GITHUB_OUTPUT"
 
       - name: Reuse the parent's result?
         id: reuse
@@ -125,10 +167,10 @@ jobs:
           PARENT_RESULT: ${{ steps.parent.outputs.result }}
         run: |
           # Changed paths of the bot commit alone: reuse requires it to change only the baseline.
-          git diff --name-only "${PARENT_SHA}" HEAD > "$RUNNER_TEMP/bot-commit-paths.txt"
+          git diff --name-only --no-renames -z "${PARENT_SHA}" HEAD > "$RUNNER_TEMP/bot-commit-paths"
           reuse=$(uv run python evals/gate_cli.py reuse --head-is-bot \
-            --changed-paths "$RUNNER_TEMP/bot-commit-paths.txt" \
-            --parent-result "$PARENT_RESULT" --result "$RESULT_FILE")
+            --changed-paths "$RUNNER_TEMP/bot-commit-paths" \
+            --parent-result "$PARENT_RESULT" --result "$RESULT_FILE") || reuse=false
           echo "reuse=${reuse}" >> "$GITHUB_OUTPUT"
           if [ "$reuse" = "true" ]; then
             echo "::notice title=eval-gate::Bot baseline-only commit; reusing the passing result of ${PARENT_SHA}."
@@ -139,38 +181,63 @@ jobs:
       - name: Decide whether to run the stages
         id: plan
         if: steps.scope.outputs.run == 'true'
+        env:
+          REUSE: ${{ steps.reuse.outputs.reuse }}
         run: |
-          if [ "${{ steps.reuse.outputs.reuse }}" = "true" ]; then
+          if [ "$REUSE" = "true" ]; then
             echo "evaluate=false" >> "$GITHUB_OUTPUT"
           else
             echo "evaluate=true" >> "$GITHUB_OUTPUT"
           fi
-          if git diff --name-only "${BASE_SHA}...HEAD" -- models/ | grep -q .; then
+          if git diff --name-only --no-renames "${BASE_SHA}...HEAD" -- models/ | grep -q .; then
             echo "build_models=true" >> "$GITHUB_OUTPUT"
           else
             echo "build_models=false" >> "$GITHUB_OUTPUT"
           fi
 
-      # Models service. The image is tagged with the git tree hash of models/, as published by
-      # models-image.yml; a PR that changes models/ builds it here instead.
-      - name: Pull the models image
-        if: steps.plan.outputs.evaluate == 'true' && steps.plan.outputs.build_models != 'true'
+      # Models service. A PR that changes models/ builds the image here. Otherwise the image is
+      # pulled by digest: the digest models-image.yml recorded for this models/ tree in a
+      # `models-image-<tree hash>` artifact from a run on main. Tags are never trusted.
+      - name: Get the models image
+        if: steps.plan.outputs.evaluate == 'true'
         env:
-          GHCR_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
+          BUILD_MODELS: ${{ steps.plan.outputs.build_models }}
         run: |
+          if [ "$BUILD_MODELS" = "true" ]; then
+            echo "This PR changes models/: building the image locally."
+            docker build -t eval-gate-models models
+            exit 0
+          fi
           owner="${GITHUB_REPOSITORY_OWNER,,}"
           repo="${GITHUB_REPOSITORY#*/}"
-          image="ghcr.io/${owner}/${repo,,}-models:$(git rev-parse HEAD:models)"
-          echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          if ! docker pull "$image"; then
-            echo "::error title=eval-gate::Could not pull ${image}. Has models-image.yml published this models/ tree, and can this repo read the package? See docs/eval-gate-owner-checklist.md."
+          image="ghcr.io/${owner}/${repo,,}-models"
+          name="models-image-$(git rev-parse HEAD:models)"
+          digest=""
+          run_ids=$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=${name}&per_page=100" \
+            | jq -r '[.artifacts[] | select(.expired | not)] | sort_by(.created_at) | reverse | .[].workflow_run.id')
+          for run_id in $run_ids; do
+            if gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}" \
+                | jq -e --arg repo "$GITHUB_REPOSITORY" '
+                    (.path | sub("@.*$"; "")) == ".github/workflows/models-image.yml"
+                    and (.event == "push" or .event == "workflow_dispatch" or .event == "schedule")
+                    and .head_branch == "main"
+                    and .head_repository.full_name == $repo' >/dev/null; then
+              gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name "$name" --dir "$RUNNER_TEMP/models-image"
+              digest=$(tr -d '[:space:]' < "$RUNNER_TEMP/models-image/digest")
+              break
+            fi
+          done
+          if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error title=eval-gate::No models-image record from main for ${name}. Run models-image on main (docs/eval-gate-owner-checklist.md, step 3)."
             exit 2
           fi
-          docker tag "$image" eval-gate-models
-
-      - name: Build the models image (PR changes models/)
-        if: steps.plan.outputs.evaluate == 'true' && steps.plan.outputs.build_models == 'true'
-        run: docker build -t eval-gate-models models
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          if ! docker pull "${image}@${digest}"; then
+            echo "::error title=eval-gate::Could not pull ${image}@${digest}. Can this repo read the package? See docs/eval-gate-owner-checklist.md."
+            exit 2
+          fi
+          docker tag "${image}@${digest}" eval-gate-models
 
       - name: Start the models service
         if: steps.plan.outputs.evaluate == 'true'
@@ -188,10 +255,11 @@ jobs:
           exit 2
 
       # Vector indexes (cache/<md5 of document>/<index key>.pkl). Exact-key only: the key covers
-      # everything an index is built from, so a stale index is never restored.
+      # everything an index is built from, so a stale index is never restored. The index-cache
+      # job saves the same key on main, which PRs can restore from.
       - name: Restore vector index cache
         if: steps.plan.outputs.evaluate == 'true'
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: cache
           key: rag-index-hybrid-${{ hashFiles('corpus/**', 'rag/**', 'evals/strategies.py', 'models/**', 'uv.lock') }}
@@ -203,68 +271,238 @@ jobs:
             echo "::notice title=eval-gate::No evals/baseline.json on the base: bootstrap run. Both stages run, everything sets its own baseline, and the bot commits the first baseline."
           fi
 
+      # Compared against the base's baseline (--base-ref); the result goes to the working tree.
       - name: Retrieval stage
         if: steps.plan.outputs.evaluate == 'true'
         run: |
           uv run python evals/gate_cli.py run --stage retrieval \
-            --base-ref "$BASE_SHA" --write-baseline --result "$RESULT_FILE"
+            --base-ref "$BASE_SHA" --write-baseline evals/baseline.json --result "$RESULT_FILE"
 
+      # Ratchets on top of the retrieval stage's output (the stage handoff).
       - name: Quality stage
         if: steps.plan.outputs.evaluate == 'true'
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
           if [ -z "$ANTHROPIC_API_KEY" ]; then
-            echo "::error title=eval-gate::ANTHROPIC_API_KEY secret is not set"
+            if [ -n "$HEAD_REPO" ] && [ "$HEAD_REPO" != "$GITHUB_REPOSITORY" ]; then
+              echo "::error title=eval-gate::Fork PRs get no secrets, so the quality stage cannot run. Push the commits to a branch in this repo and open the PR from there (docs/eval-gate-owner-checklist.md)."
+            elif [ "$GITHUB_ACTOR" = "dependabot[bot]" ]; then
+              echo "::error title=eval-gate::Dependabot PRs read Dependabot secrets: add ANTHROPIC_API_KEY and EVAL_GATE_PAT there (docs/eval-gate-owner-checklist.md)."
+            else
+              echo "::error title=eval-gate::ANTHROPIC_API_KEY secret is not set"
+            fi
             exit 2
           fi
-          uv run python evals/gate_cli.py run --stage quality \
-            --base-ref "$BASE_SHA" --write-baseline --result "$RESULT_FILE"
+          uv run python evals/gate_cli.py run --stage quality --base-ref "$BASE_SHA" \
+            --baseline evals/baseline.json --write-baseline evals/baseline.json --result "$RESULT_FILE"
 
       # Uploaded before the ratchet push: the bot commit's run looks this artifact up by the
       # parent's sha, and that run's concurrency group cancels this one once the push lands.
       - name: Upload the gate result
         if: always() && hashFiles('eval-gate-result.json') != ''
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: eval-gate-result-${{ github.event.pull_request.head.sha }}
+          name: eval-gate-result-${{ env.HEAD_SHA }}
           path: ${{ env.RESULT_FILE }}
           retention-days: 30
           if-no-files-found: error
 
       - name: Upload Inspect logs
         if: always() && steps.plan.outputs.evaluate == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: eval-gate-logs-${{ github.event.pull_request.head.sha }}
+          name: eval-gate-logs-${{ env.HEAD_SHA }}
           path: evals/logs/gate
           retention-days: 14
           if-no-files-found: ignore
 
-      - name: Did the baseline change?
+      - name: Hand the ratcheted baseline to the ratchet job?
         id: ratchet
         if: steps.plan.outputs.evaluate == 'true'
+        env:
+          HEAD_IS_BOT: ${{ steps.bot.outputs.head_is_bot }}
+          # Only whether the secret is set; the PAT itself never enters this job.
+          HAS_PAT: ${{ secrets.EVAL_GATE_PAT != '' }}
         run: |
-          if [ -n "$(git status --porcelain -- evals/baseline.json)" ]; then
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-            git --no-pager diff --stat -- evals/baseline.json || true
-          else
-            echo "changed=false" >> "$GITHUB_OUTPUT"
+          if [ -z "$(git status --porcelain -- evals/baseline.json)" ]; then
+            echo "push=false" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+          git --no-pager diff --stat -- evals/baseline.json || true
+          if [ "$HEAD_IS_BOT" = "true" ]; then
+            # Loop guard (ADR-0001): a bot commit never leads to another bot commit.
+            echo "::warning title=eval-gate::The baseline would ratchet again, but the head is already a bot commit; not pushing. The committed baseline stays as it is."
+            echo "push=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$HAS_PAT" != "true" ]; then
+            echo "::error title=eval-gate::The baseline ratcheted but the EVAL_GATE_PAT secret is not set, so it cannot be committed. See docs/eval-gate-owner-checklist.md."
+            exit 2
+          fi
+          mkdir -p "$RUNNER_TEMP/ratchet"
+          cp evals/baseline.json "$RUNNER_TEMP/ratchet/baseline.json"
+          echo "push=true" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the ratcheted baseline
+        if: steps.ratchet.outputs.push == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: eval-gate-baseline-${{ env.HEAD_SHA }}
+          path: ${{ runner.temp }}/ratchet/baseline.json
+          retention-days: 1
+          if-no-files-found: error
+
+  # Pushes the baseline-only bot commit. It executes no code from the PR: a fresh checkout,
+  # git with hooks off, and the PAT sent as an HTTP header from env (not in the URL or argv).
+  ratchet-baseline:
+    name: >-
+      ${{ (github.event_name == 'push' || (github.event.action == 'edited' && !github.event.changes.base))
+      && 'ratchet-baseline (not run)' || 'ratchet-baseline' }}
+    needs: eval-gate
+    if: >-
+      needs.eval-gate.outputs.push == 'true'
+      && github.event_name == 'pull_request'
+      && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ env.HEAD_SHA }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: eval-gate-baseline-${{ env.HEAD_SHA }}
+          path: ${{ runner.temp }}/ratchet
 
       - name: Commit the ratcheted baseline to the PR branch
-        if: steps.ratchet.outputs.changed == 'true'
         env:
           EVAL_GATE_PAT: ${{ secrets.EVAL_GATE_PAT }}
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
         run: |
-          if [ -z "$EVAL_GATE_PAT" ]; then
-            echo "::error title=eval-gate::The baseline ratcheted but the EVAL_GATE_PAT secret is not set, so it cannot be committed. See docs/eval-gate-owner-checklist.md."
+          new="$RUNNER_TEMP/ratchet/baseline.json"
+          if ! jq -e 'type == "object"' "$new" >/dev/null; then
+            echo "::error title=eval-gate::The ratcheted baseline artifact is not a JSON object."
             exit 2
           fi
-          git config user.name "$BOT_NAME"
-          git config user.email "$BOT_EMAIL"
-          git add evals/baseline.json
-          git commit -m "Ratchet eval baseline" -m "Written by the eval-gate workflow from the passing run on ${HEAD_SHA}."
-          git push "https://x-access-token:${EVAL_GATE_PAT}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/${HEAD_REF}"
+          cp "$new" evals/baseline.json
+          changed=$(git status --porcelain --untracked-files=all)
+          if [ -z "$changed" ]; then
+            echo "The baseline artifact equals the committed baseline; nothing to push."
+            exit 0
+          fi
+          if [ "$(printf '%s\n' "$changed" | cut -c4-)" != "evals/baseline.json" ]; then
+            echo "::error title=eval-gate::Refusing to push: the change is not evals/baseline.json alone."
+            printf '%s\n' "$changed"
+            exit 2
+          fi
+          git -c core.hooksPath=/dev/null add evals/baseline.json
+          git -c core.hooksPath=/dev/null -c user.name="$BOT_NAME" -c user.email="$BOT_EMAIL" \
+            commit --no-verify -m "Ratchet eval baseline" \
+            -m "Written by the eval-gate workflow from the passing run on ${HEAD_SHA}."
+          auth=$(printf 'x-access-token:%s' "$EVAL_GATE_PAT" | base64 -w0)
+          echo "::add-mask::${auth}"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${auth}"
+          # A fast-forward only: it fails safely if the branch has moved on.
+          git -c core.hooksPath=/dev/null push --no-verify origin "HEAD:refs/heads/${HEAD_REF}"
           echo "::notice title=eval-gate::Pushed the ratcheted baseline; the gate on that commit reuses this result."
+
+  # US32: save the vector indexes under main's cache scope. A PR can restore a cache saved on its
+  # base branch, but caches saved by other PRs are out of its reach.
+  index-cache:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      # The same trusted digest lookup as the eval-gate job. With no record yet (models-image may
+      # still be publishing this models/ tree), skip: indexes must come from the published image.
+      - name: Get the models image
+        id: models
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          repo="${GITHUB_REPOSITORY#*/}"
+          image="ghcr.io/${owner}/${repo,,}-models"
+          name="models-image-$(git rev-parse HEAD:models)"
+          digest=""
+          run_ids=$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=${name}&per_page=100" \
+            | jq -r '[.artifacts[] | select(.expired | not)] | sort_by(.created_at) | reverse | .[].workflow_run.id')
+          for run_id in $run_ids; do
+            if gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}" \
+                | jq -e --arg repo "$GITHUB_REPOSITORY" '
+                    (.path | sub("@.*$"; "")) == ".github/workflows/models-image.yml"
+                    and (.event == "push" or .event == "workflow_dispatch" or .event == "schedule")
+                    and .head_branch == "main"
+                    and .head_repository.full_name == $repo' >/dev/null; then
+              gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name "$name" --dir "$RUNNER_TEMP/models-image"
+              digest=$(tr -d '[:space:]' < "$RUNNER_TEMP/models-image/digest")
+              break
+            fi
+          done
+          if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::notice title=index-cache::No models-image record from main for ${name} yet; not warming the cache."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker pull "${image}@${digest}"
+          docker tag "${image}@${digest}" eval-gate-models
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Start the models service
+        if: steps.models.outputs.ready == 'true'
+        run: |
+          docker run -d --name models -p 7997:7997 eval-gate-models
+          for _ in $(seq 1 60); do
+            if curl -fsS "${INFINITY_API_BASE}/health" >/dev/null; then
+              exit 0
+            fi
+            sleep 5
+          done
+          docker logs models
+          exit 2
+
+      - name: Vector index cache
+        if: steps.models.outputs.ready == 'true'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: cache
+          key: rag-index-hybrid-${{ hashFiles('corpus/**', 'rag/**', 'evals/strategies.py', 'models/**', 'uv.lock') }}
+
+      # The retrieval stage builds every index and makes no model calls. Its verdict does not
+      # matter here (exit 1 is a gate failure, after the indexes are built); an error does.
+      - name: Build the indexes (retrieval stage)
+        if: steps.models.outputs.ready == 'true'
+        run: |
+          status=0
+          uv run python evals/gate_cli.py run --stage retrieval --baseline-ref HEAD \
+            --log-dir "$RUNNER_TEMP/logs" || status=$?
+          if [ "$status" -eq 1 ]; then
+            echo "::warning title=index-cache::The retrieval stage fails against main's own baseline."
+          elif [ "$status" -ne 0 ]; then
+            exit "$status"
+          fi
