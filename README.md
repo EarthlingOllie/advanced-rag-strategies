@@ -2,14 +2,172 @@
 
 In this repo is a RAG agent, drawing on the examples I have written out in the Advanced RAG Strategies below. It supports multiple chunking and retrieval strategies, as well as semantic enrichment, query transformation and reranking, all through a single configurable interface.
 
+## Quick start
+
+Requirements: Python 3.14+, [uv](https://docs.astral.sh/uv/), Docker and an Anthropic API key.
+
+Install the dependencies:
+
+```bash
+uv sync
+```
+
+Start the local embedding and reranking server (Infinity, port 7997):
+
+```bash
+docker compose up -d models
+```
+
+Add your API key to a `.env` file in the repo root:
+
+```bash
+echo "ANTHROPIC_API_KEY=your-key" > .env
+```
+
+### Run the agent
+
+Ask questions about `corpus/handbook.md` in an interactive loop. The retrieval setup is the `Strategy` at the top of `rag-agent.py`.
+
+```bash
+uv run python rag-agent.py
+```
+
+### Run the eval suite
+
+Run every strategy against both datasets:
+
+```bash
+cd evals && uv run python compare.py
+```
+
+Print each metric's mean ± stderr per strategy (the latest run by default):
+
+```bash
+cd evals && uv run python report.py
+```
+
+Run one strategy:
+
+```bash
+cd evals && uv run inspect eval rag_eval.py -T strategy=hybrid-rerank -T dataset=handbook_qa --model anthropic/claude-sonnet-5-5
+```
+
+Browse the per-sample logs (scores, retrieved chunks, judge explanations):
+
+```bash
+cd evals && uv run inspect view --log-dir logs
+```
+
+See [Evals](#evals-evals) for what each metric measures and how to read the results.
+
 ## Stack 
 
 I've used LiteLLM to interface with the various models for embeddings, reranking and generation. I've also pulled in Inspect AI as the eval runner, and RAGAS as the metric scorer. 
 
+## Evals (evals/)
+
+A RAG agent can give a wrong answer for two different reasons: the wrong chunks were retrieved, or the model answered badly even though the right context was there. One accuracy score can't tell these apart, so the suite scores every strategy against the same dataset on five metrics, three for retrieval and two for generation.
+
+Inspect AI runs the suite. Evidence Hit is a deterministic scorer; the other four are LLM-as-a-judge metrics from RAGAS.
+
+### Architecture
+
+```mermaid
+flowchart TB
+    DOC["corpus/handbook.md"]
+    DS["Eval dataset<br/>handbook_qa.jsonl + generated_qa.jsonl"]
+
+    subgraph ING["Ingestion · rag/ingester.py · cached per strategy"]
+        CH["Chunk<br/>fixed / recursive"] --> EN["Enrich chunks<br/>(optional, Claude)"] --> EMB["Embed<br/>bge-small via Infinity"] --> IDX[("Vector + BM25<br/>indexes")]
+    end
+
+    subgraph TASK["Inspect AI task · rag_eval.py · one per strategy × dataset"]
+        Q["Question"] --> QT["Transform query<br/>(optional, Claude)"] --> RANK["Retrieve<br/>dense / BM25 / hybrid RRF"] --> RR["Rerank<br/>(optional, ms-marco via Infinity)"] --> CTX["Top k chunks"] --> GEN["Generate answer<br/>Claude"]
+    end
+
+    subgraph SC["Scorers · scorers.py · LLM-judge metrics via RAGAS + Claude"]
+        subgraph RETM["Retrieval"]
+            EH["Evidence Hit<br/>(deterministic)"]
+            CR["Context Recall"]
+            CP["Context Precision"]
+        end
+        subgraph GENM["Generation"]
+            FA["Faithfulness"]
+            FC["Factual Correctness"]
+        end
+    end
+
+    DOC --> CH
+    IDX --> RANK
+    DS --> Q
+    CTX --> RETM
+    CTX --> FA
+    GEN --> FA
+    GEN --> FC
+    DS -. "reference answer, evidence" .-> SC
+    SC --> REP["compare.py → logs → report.py<br/>mean ± stderr per strategy"]
+```
+
+### Retrieval: was the right context passed to the model?
+
+| Metric | How it's scored |
+|---|---|
+| **Evidence Hit** | Deterministic. The fraction of a sample's evidence quotes that appear word for word in at least one retrieved chunk. |
+| **Context Recall** | LLM judge. The fraction of claims in the reference answer that the retrieved chunks support. Like Evidence Hit, but it allows for paraphrasing. |
+| **Context Precision** | LLM judge. Marks each retrieved chunk as relevant or irrelevant to the reference answer, then scores whether the relevant chunks are ranked above the irrelevant ones. |
+
+### Generation: is the answer grounded and correct?
+
+| Metric | How it's scored |
+|---|---|
+| **Faithfulness** | LLM judge. The fraction of claims in the generated answer that the retrieved chunks support. |
+| **Factual Correctness** | LLM judge. How well the claims in the generated answer match the claims in the reference answer. |
+
+### Reading the results
+
+| Pattern | Diagnosis | Fix |
+|---|---|---|
+| Low context recall, high faithfulness | The model stuck to its context, but the context was wrong or incomplete. | Fix retrieval: chunking, retriever or top k. |
+| High context recall, low faithfulness | The right context was retrieved, but the model went beyond it. | Tighten the prompt or change the model. |
+| High context recall, low context precision | Relevant chunks were retrieved but ranked below irrelevant ones. | Add reranking. |
+| High context recall and faithfulness, low factual correctness | The answer is grounded but incomplete. | Review the retrieved chunks against the reference answer. |
+
+### Dataset (evals/data/)
+
+- `handbook_qa.jsonl`: hand-written samples against `corpus/handbook.md`, each with a reference answer and verbatim evidence quotes. There are three kinds of sample:
+  - `single`: a direct question answered by one section of the handbook.
+  - `trap`: a question with a false premise ("What salary do I get paid while on sabbatical?"). The correct answer corrects the premise.
+  - `negative`: a question the handbook doesn't answer. The reference answer says it isn't covered, so Factual Correctness rewards an answer that declines. The three context metrics and Faithfulness skip these samples, because there is no evidence to retrieve.
+- `generated_qa.jsonl`: single-hop and multi-hop samples generated by RAGAS (`evals/generate_testset.py`). They have no evidence quotes, so Evidence Hit skips them.
+
+### Strategies (evals/strategies.py)
+
+| Name | Chunker | Retriever | Reranker |
+|---|---|---|---|
+| `fixed-dense` | Fixed size (300, 75 overlap) | Dense | – |
+| `recursive` | Recursive, structure-aware (500) | Dense | – |
+| `hybrid` | Recursive, structure-aware (500) | Hybrid (dense + BM25, RRF) | – |
+| `hybrid-rerank` | Recursive, structure-aware (500) | Hybrid (dense + BM25, RRF) | `ms-marco-MiniLM-L-6-v2`, reranking the top 12 candidates |
+
+Every strategy returns the top 3 chunks (`k=3`). To compare a new configuration, add an entry to `STRATEGIES`.
+
+### Running
+
+See [Quick start](#quick-start). To regenerate the synthetic dataset:
+
+```bash
+cd evals && uv run python generate_testset.py
+```
+
+### Results
+
+<!-- TODO: paste the report.py output for the latest run and add a line or two on what it shows, e.g. the effect of reranking on context precision. -->
+
 ## Next
 - Give the agent access to a retrieval tool so it can run its own searches.
 - Implement metadata filtering to enable querying against subsets of the corpus.
-- Build out the eval data set against the test corpus.
+- Grow the hand-written dataset beyond its current 6 samples, especially multi-hop and trap questions.
+
 
 # Advanced RAG Strategies
 
