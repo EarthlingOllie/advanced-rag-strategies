@@ -2,8 +2,10 @@ from pathlib import Path
 
 from inspect_ai import Task, task
 from inspect_ai.dataset import json_dataset
+from inspect_ai.model import GenerateConfig
 from inspect_ai.solver import generate, system_message
 
+from rag.models import GENERATION_TEMPERATURE
 from scorers import evidence_hit, context_recall, context_precision, faithfulness, factual_correctness
 from solvers import retrieve_context
 from strategies import STRATEGIES
@@ -23,5 +25,6 @@ def rag_eval(strategy: str = 'hybrid', dataset: str = 'handbook_qa') -> Task:
             generate()
         ],
         scorer=[evidence_hit(), context_recall(), context_precision(), faithfulness(), factual_correctness()],
+        config=GenerateConfig(temperature=GENERATION_TEMPERATURE),
         metadata={'strategy': strategy, 'dataset': dataset}
     )

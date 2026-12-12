@@ -15,9 +15,6 @@ judge_llm = llm_factory('ragas-judge', provider='litellm', client=ROUTER.acomple
 def evidence_hit() -> Scorer:
     async def score(state: TaskState, target: Target) -> Score:
 
-        if state.metadata.get('source') == 'ragas':
-            return Score.unscored(explanation='RAGAS Generated sample, no evidence quotes.')
-
         if state.metadata.get('kind') == 'negative':
             return Score.unscored(explanation='No evidence to retrieve, negative sample.')
 
