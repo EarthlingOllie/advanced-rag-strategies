@@ -11,7 +11,7 @@ from inspect_ai.solver import solver
 
 import rag_eval
 from gate import GATED_STRATEGY, dataset_digest
-from rag.models import GENERATION_TEMPERATURE, JUDGE_MODEL
+from rag.models import JUDGE_MODEL
 
 QUALITY = ['context_recall', 'context_precision', 'faithfulness', 'factual_correctness']
 
@@ -53,12 +53,12 @@ def test_retrieval_eval_scores_evidence_hit_only_without_generation(stubbed, dat
     }
 
 
-def test_quality_eval_generates_at_temperature_zero_and_scores_quality_metrics(stubbed):
+def test_quality_eval_generates_with_default_sampling_and_scores_quality_metrics(stubbed):
     task = rag_eval.quality_eval(dataset='handbook_qa')
     assert stubbed == [rag_eval.STRATEGIES[GATED_STRATEGY]]
     assert names(list(task.solver)) == ['system_message', 'stub_retrieve', 'generate']
     assert names(task.scorer) == QUALITY
-    assert task.config.temperature == GENERATION_TEMPERATURE == 0
+    assert task.config.temperature is None and task.config.top_p is None and task.config.top_k is None
     assert task.metadata['stage'] == 'quality'
     assert task.metadata['judge_model'] == JUDGE_MODEL
     assert task.metadata['dataset_hash'] == dataset_digest(rag_eval.DATA_DIR / 'handbook_qa.jsonl')

@@ -71,13 +71,14 @@ def test_judge_value_passes_through():
     assert asyncio.run(scorers._ragas_score(_Metric(0.75))).value == 0.75
 
 
-def test_judge_runs_at_temperature_zero():
-    """The judge call that reaches the provider carries temperature 0 (litellm is mocked)."""
+def test_judge_sends_no_sampling_parameters():
+    """The judge call that reaches the provider carries no temperature/top_p/top_k (litellm is
+    mocked): the pinned model rejects non-default values, and ragas would otherwise send them."""
     from unittest import mock
 
     from pydantic import BaseModel
 
-    from rag.models import JUDGE_MODEL, JUDGE_TEMPERATURE
+    from rag.models import JUDGE_MODEL
 
     class Answer(BaseModel):
         text: str
@@ -94,6 +95,6 @@ def test_judge_runs_at_temperature_zero():
     with mock.patch('litellm.acompletion', fake_acompletion):
         result = asyncio.run(scorers.judge_llm.agenerate('Say ok.', Answer))
 
-    assert JUDGE_TEMPERATURE == 0
     assert result.text == 'ok'
-    assert calls and all(c['temperature'] == 0 and c['model'] == JUDGE_MODEL for c in calls)
+    assert calls and all(c['model'] == JUDGE_MODEL for c in calls)
+    assert not [key for c in calls for key in scorers.SAMPLING_PARAMS if key in c]

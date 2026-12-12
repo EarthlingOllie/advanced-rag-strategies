@@ -14,8 +14,13 @@ def test_judge_route_uses_pinned_model():
     assert [d['litellm_params']['model'] for d in judge] == [models.JUDGE_MODEL]
 
 
-def test_generation_temperature_is_zero():
-    assert models.GENERATION_TEMPERATURE == 0
+def test_no_sampling_parameters_are_pinned():
+    # The pinned Claude models reject non-default temperature/top_p (see rag.models).
+    assert not [name for name in vars(models) if 'TEMPERATURE' in name or 'TOP_P' in name]
+
+
+def test_router_disables_cooldowns():
+    assert ROUTER.disable_cooldowns is True
 
 
 def _rate_limit():
@@ -47,11 +52,10 @@ def _run(errors):
     async def call():
         return await ROUTER.acompletion(model='ragas-judge', messages=[{'role': 'user', 'content': 'q'}])
 
-    # No cooldowns: a deployment cooled down here would refuse later tests' judge calls.
+    # ROUTER's own disable_cooldowns setting is used, not patched: see the cooldown test below.
     with (
         mock.patch('litellm.acompletion', fake_acompletion),
         mock.patch.object(ROUTER, 'retry_after', 0),
-        mock.patch.object(ROUTER, 'disable_cooldowns', True),
     ):
         try:
             return asyncio.run(call()), calls
@@ -78,3 +82,13 @@ def test_other_errors_are_not_retried(make_error):
     result, calls = _run([make_error()])
     assert isinstance(result, type(make_error()))
     assert len(calls) == 1
+
+
+def test_exhausted_retries_do_not_cool_down_the_judge():
+    """After the judge exhausts its retries, the next judge call still reaches the provider."""
+    for _ in range(3):
+        result, _ = _run([_rate_limit() for _ in range(models.TRANSPORT_RETRIES + 1)])
+        assert isinstance(result, litellm.RateLimitError)
+    result, calls = _run([])
+    assert isinstance(result, litellm.ModelResponse)
+    assert calls == [models.JUDGE_MODEL]

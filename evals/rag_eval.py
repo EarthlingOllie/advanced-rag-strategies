@@ -9,12 +9,11 @@ from pathlib import Path
 
 from inspect_ai import Task, task
 from inspect_ai.dataset import json_dataset
-from inspect_ai.model import GenerateConfig
 from inspect_ai.scorer import Scorer
 from inspect_ai.solver import Solver, generate, system_message
 
 from gate import GATE_DATASETS, GATED_STRATEGY, dataset_digest
-from rag.models import GENERATION_TEMPERATURE, JUDGE_MODEL
+from rag.models import JUDGE_MODEL
 from scorers import evidence_hit, context_recall, context_precision, faithfulness, factual_correctness
 from solvers import retrieve_context
 from strategies import STRATEGIES
@@ -41,7 +40,6 @@ def rag_eval(strategy: str = 'hybrid', dataset: str = 'handbook_qa') -> Task:
             generate()
         ],
         scorer=[evidence_hit(), context_recall(), context_precision(), faithfulness(), factual_correctness()],
-        config=GenerateConfig(temperature=GENERATION_TEMPERATURE),
         metadata={'strategy': strategy, 'dataset': dataset}
     )
 
@@ -62,12 +60,11 @@ def build_retrieval_task(dataset: str, path: Path, retrieve: Solver) -> Task:
 
 
 def build_quality_task(dataset: str, path: Path, retrieve: Solver, scorers: list[Scorer]) -> Task:
-    """Quality stage: retrieval, generation at temperature 0, then the four quality metrics."""
+    """Quality stage: retrieval, generation (default sampling, see rag.models), then the four quality metrics."""
     return Task(
         dataset=json_dataset(str(path)),
         solver=[system_message(SYSTEM_PROMPT), retrieve, generate()],
         scorer=scorers,
-        config=GenerateConfig(temperature=GENERATION_TEMPERATURE),
         metadata={
             'stage': 'quality',
             'strategy': GATED_STRATEGY,

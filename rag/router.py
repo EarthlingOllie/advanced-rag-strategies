@@ -41,4 +41,7 @@ ROUTER = litellm.Router(
     num_retries=TRANSPORT_RETRIES,
     retry_policy=RETRY_POLICY,
     retry_after=1,
+    # Exhausted retries must not cool down a deployment: the judge route has one deployment,
+    # so a cooldown would refuse every later judge call and cascade into grader_failed.
+    disable_cooldowns=True,
 )

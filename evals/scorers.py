@@ -8,9 +8,23 @@ from ragas.llms import llm_factory
 from ragas.metrics.collections import ContextRecall, ContextPrecisionWithReference, FactualCorrectness, Faithfulness
 
 from rag import ROUTER
-from rag.models import JUDGE_TEMPERATURE
 
-judge_llm = llm_factory('ragas-judge', provider='litellm', client=ROUTER.acompletion, temperature=JUDGE_TEMPERATURE)
+SAMPLING_PARAMS = ('temperature', 'top_p', 'top_k')
+
+
+async def _judge_completion(*args, **kwargs):
+    """Route a judge call without sampling parameters.
+
+    The pinned judge model rejects non-default temperature/top_p/top_k (see rag.models), and
+    ragas sends temperature=0.01, top_p=0.1 by default on the litellm provider. They are dropped
+    here; determinism comes from the pinned model ID plus the gate's 0.05 tolerance.
+    """
+    for key in SAMPLING_PARAMS:
+        kwargs.pop(key, None)
+    return await ROUTER.acompletion(*args, **kwargs)
+
+
+judge_llm = llm_factory('ragas-judge', provider='litellm', client=_judge_completion)
 
 @scorer(metrics=[mean(), stderr()])
 def evidence_hit() -> Scorer:
