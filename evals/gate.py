@@ -14,7 +14,12 @@ runs share the same pass/fail logic. Rules (issue #1, ADR-0001, ADR-0002):
 - Quality metrics re-baseline (take the new values, even lower ones) when the dataset's
   hash or the generation/judge model IDs change.
 - A change that touches both the eval datasets and the retrieval code is rejected, except
-  on bootstrap.
+  on bootstrap. So is a generation/judge model-ID change together with any other retrieval
+  code, since the model change would re-baseline quality over a code regression.
+- The compared-against baseline is the base branch's. A PR whose own baseline differs from
+  the base's because of a commit not made by the gate's bot fails (the baseline is only ever
+  written by the gate); so does a PR that removes the base's baseline.
+- A sample whose evidence quotes changed is listed as an evidence reset (old -> new value).
 - Bootstrap: when the base branch has no committed baseline, there is nothing to compare
   against, so both stages run, every sample and metric sets its own baseline, the gate
   passes and writes the first baseline. The both-changed rejection does not apply, since
@@ -53,7 +58,10 @@ TRIGGER_FILES = ('pyproject.toml', 'uv.lock', 'docker-compose.yml', '.python-ver
 # A PR may change datasets or retrieval code, never both.
 DATASET_PREFIXES = ('evals/data/',)
 RETRIEVAL_CODE_PREFIXES = ('rag/', 'corpus/', 'models/')
-RETRIEVAL_CODE_FILES = ('evals/solvers.py', 'evals/strategies.py')
+# The eval task wiring and scorers decide what evidence hit measures, so they count as code.
+RETRIEVAL_CODE_FILES = ('evals/solvers.py', 'evals/strategies.py', 'evals/rag_eval.py', 'evals/scorers.py')
+# Where the generation and judge model IDs are pinned (also retrieval code).
+MODELS_FILE = 'rag/models.py'
 
 
 class Verdict(str, Enum):
@@ -202,9 +210,14 @@ class ChangeContext:
 
     base_has_baseline: whether the base branch has a committed baseline. False is the
     bootstrap: nothing to compare against, so the both-changed rejection does not apply.
+    head_has_baseline: whether the PR head commits a baseline.
+    baseline_edits: commits not made by the gate's bot that leave the head's baseline
+    different from the base's (e.g. "abc1234 by dev@example.com"); any fails the gate.
     """
     changed_paths: list[str] = field(default_factory=list)
     base_has_baseline: bool = True
+    head_has_baseline: bool = True
+    baseline_edits: tuple[str, ...] = ()
     head_is_bot: bool = False
     parent_passed: bool = False
     parent_baseline_digest: str | None = None
@@ -250,24 +263,44 @@ def _fmt(value: float | None) -> str:
     return 'none' if value is None else f'{value:.4g}'
 
 
+@dataclass(frozen=True)
+class EvidenceReset:
+    """A sample whose evidence quotes changed: its evidence hit sets a new baseline."""
+    dataset: str
+    sample_id: str
+    old: float
+    new: float
+
+    def __str__(self) -> str:
+        return f'{self.dataset}/{self.sample_id} evidence re-baselined: {_fmt(self.old)} -> {_fmt(self.new)}'
+
+
 @dataclass
 class Decision:
     verdict: Verdict
     reasons: list[Reason]
     ratcheted_baseline: Baseline | None
     baseline_changed: bool = False
+    evidence_resets: list[EvidenceReset] = field(default_factory=list)
 
 
 def decide(run_summary: RunSummary | None, baseline: Baseline, change: ChangeContext) -> Decision:
     if change.can_reuse_parent():
         return Decision(Verdict.REUSE_PARENT, [], None)
 
-    if change.base_has_baseline and baseline.is_empty():
+    if change.base_has_baseline and (not change.head_has_baseline or baseline.is_empty()):
         detail = (
             f'the base branch has a committed baseline but this change has none at {BASELINE_PATH}; '
             'restore it (the baseline is only ever written by the gate)'
         )
         return Decision(Verdict.FAIL, [Reason(None, None, 'baseline_missing', detail=detail)], None)
+
+    if change.baseline_edits:
+        detail = (
+            f'{BASELINE_PATH} differs from the base branch\'s because of commit(s) not made by the gate: '
+            f'{", ".join(change.baseline_edits)}; revert them (the baseline is only ever written by the gate)'
+        )
+        return Decision(Verdict.FAIL, [Reason(None, None, 'baseline_edited', detail=detail)], None)
 
     datasets, code = change.dataset_paths(), change.retrieval_code_paths()
     if change.base_has_baseline and datasets and code:
@@ -287,6 +320,18 @@ def decide(run_summary: RunSummary | None, baseline: Baseline, change: ChangeCon
         != (baseline.generation_model, baseline.judge_model)
     )
 
+    other_code = [p for p in code if p != MODELS_FILE]
+    had_models = (baseline.generation_model, baseline.judge_model) != (None, None)
+    if change.base_has_baseline and models_changed and had_models and other_code:
+        detail = (
+            'a PR may change the generation/judge model IDs or the other retrieval code, not both '
+            '(a model change re-baselines quality); '
+            f'models: {baseline.generation_model}, {baseline.judge_model} -> '
+            f'{run_summary.generation_model}, {run_summary.judge_model}; retrieval code: {", ".join(other_code)}'
+        )
+        return Decision(Verdict.FAIL, [Reason(None, None, 'change_scope', detail=detail)], None)
+
+    resets: list[EvidenceReset] = []
     strategy_baseline = baseline.strategies.get(run_summary.strategy, {})
     new_strategy: dict[str, DatasetBaseline] = dict(strategy_baseline)
 
@@ -298,8 +343,11 @@ def decide(run_summary: RunSummary | None, baseline: Baseline, change: ChangeCon
             evidence_hit = dict(result.evidence_hit)
             for sample_id, new in sorted(result.evidence_hit.items()):
                 previous = old.evidence_hit.get(sample_id)
-                if previous is None or previous.evidence_hash != new.evidence_hash:
-                    continue  # new or re-tagged sample: sets its own baseline
+                if previous is None:
+                    continue  # new sample: sets its own baseline
+                if previous.evidence_hash != new.evidence_hash:
+                    resets.append(EvidenceReset(dataset, sample_id, previous.value, new.value))
+                    continue  # re-tagged sample: sets its own baseline, reported as a reset
                 if new.value < previous.value - _EPSILON:
                     reasons.append(Reason(dataset, sample_id, 'evidence_hit', previous.value, new.value, 0.0))
 
@@ -327,10 +375,10 @@ def decide(run_summary: RunSummary | None, baseline: Baseline, change: ChangeCon
         new_strategy[dataset] = DatasetBaseline(dataset_hash, evidence_hit, quality)
 
     if reasons:
-        return Decision(Verdict.FAIL, reasons, None)
+        return Decision(Verdict.FAIL, reasons, None, evidence_resets=resets)
 
     ratcheted = replace(baseline, strategies={**baseline.strategies, run_summary.strategy: new_strategy})
     if measures_quality:
         ratcheted.generation_model = run_summary.generation_model
         ratcheted.judge_model = run_summary.judge_model
-    return Decision(Verdict.PASS, [], ratcheted, ratcheted != baseline)
+    return Decision(Verdict.PASS, [], ratcheted, ratcheted != baseline, resets)
