@@ -98,3 +98,8 @@ def test_judge_sends_no_sampling_parameters():
     assert result.text == 'ok'
     assert calls and all(c['model'] == JUDGE_MODEL for c in calls)
     assert not [key for c in calls for key in scorers.SAMPLING_PARAMS if key in c]
+
+
+def test_judge_max_tokens_raised_above_ragas_default():
+    # ragas defaults to 1024, which truncated structured judge output (IncompleteOutputException).
+    assert scorers.judge_llm.model_args['max_tokens'] == 4096

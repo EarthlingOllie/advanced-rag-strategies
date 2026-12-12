@@ -24,7 +24,11 @@ async def _judge_completion(*args, **kwargs):
     return await ROUTER.acompletion(*args, **kwargs)
 
 
-judge_llm = llm_factory('ragas-judge', provider='litellm', client=_judge_completion)
+# ragas 0.4.4 defaults max_tokens to 1024, which truncates the judge's structured output
+# (instructor IncompleteOutputException, scored as grader_failed); 4096 leaves headroom.
+JUDGE_MAX_TOKENS = 4096
+
+judge_llm = llm_factory('ragas-judge', provider='litellm', client=_judge_completion, max_tokens=JUDGE_MAX_TOKENS)
 
 @scorer(metrics=[mean(), stderr()])
 def evidence_hit() -> Scorer:
