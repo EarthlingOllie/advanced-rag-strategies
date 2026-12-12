@@ -66,3 +66,13 @@ _Avoid_: Benchmark, threshold
 **Tolerance**:
 How far a quality metric may fall below its baseline and still pass.
 _Avoid_: Margin, slack
+
+**Regression**:
+For evidence hit, a sample whose score falls below its baseline. For a quality metric, a dataset mean that falls more than the tolerance below its baseline.
+
+**Ratchet**:
+Raising the baseline after a passing run. Evidence hit takes the new per-sample scores. A quality metric moves only when it beats its baseline by more than the tolerance. The baseline never moves down except on a re-baseline.
+_Avoid_: Baseline bump
+
+**Re-baseline**:
+Resetting quality-metric baselines because a dataset changed, which makes old means incomparable.
