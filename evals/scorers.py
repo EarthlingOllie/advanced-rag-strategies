@@ -60,8 +60,18 @@ async def _ragas_score(metric: Any, **inputs: Any) -> Score:
     except Exception as error:
         return Score.unscored(reason='grader_failed', explanation=f'{type(error).__name__}: {error}')
 
+    # A NaN is a judge failure (issue #1 US11, ADR-0002), even when RAGAS returns it for lack of
+    # anything to judge (e.g. Faithfulness on an answer with no statements): the gate fails
+    # rather than score it by guesswork, and the explanation says which case it may be.
     if result.value is None or math.isnan(result.value):
-        return Score.unscored(reason='scoring_failed', explanation='RAGAS returned no value.')
+        return Score.unscored(
+            reason='scoring_failed',
+            explanation=(
+                f'RAGAS {type(metric).__name__} returned no value (NaN). RAGAS does this when the judge '
+                'output cannot be used, or when there is nothing to judge (e.g. no statements in the '
+                'answer, no attributions in the reference).'
+            ),
+        )
 
     return Score(value=result.value)
 

@@ -28,7 +28,24 @@ uv run python evals/gate_cli.py run --stage retrieval --base-ref origin/main
 uv run python evals/gate_cli.py run --stage quality --base-ref origin/main
 ```
 
-Exit codes: `0` pass, `1` the gate fails (every failing sample or metric is printed with its baseline value, new value and tolerance), `2` an error (bad arguments, an incomplete run, logs that cannot be read). `--base-ref` applies the change-scope rule (a branch may change the eval datasets or the retrieval code, not both); leave it out to skip it. With no committed baseline on the base (bootstrap), the rule does not apply and the run writes the first baseline.
+Exit codes: `0` pass, `1` the gate fails (every failing sample or metric is printed with its baseline value, new value and tolerance), `2` an error (bad arguments, an incomplete run, logs that cannot be read, or anything unexpected).
+
+`--base-ref REF` sets three things:
+
+- **Changed paths.** They come from `git diff --name-only --no-renames -z REF...HEAD`, so a rename counts on both its old and its new path. They apply the change-scope rules: a branch may change the eval datasets or the retrieval code (`rag/`, `corpus/`, `models/`, `evals/solvers.py`, `evals/strategies.py`, `evals/rag_eval.py`, `evals/scorers.py`), not both. A branch that changes the generation or judge model IDs (`rag/models.py`) may not change other retrieval code either. Leave `--base-ref` out to skip these rules. `--changed-paths FILE` (one path per line, or NUL-separated) is the alternative.
+- **The baseline the run is compared against.** It is `git show REF:evals/baseline.json`, the base's baseline and never the branch's own. With no baseline on the base (bootstrap), the change-scope rules do not apply, and every sample and metric sets its own baseline.
+- **Baseline provenance.** If the branch's committed `evals/baseline.json` differs from the base's (bootstrap included), every commit in `REF..HEAD` that touched it must be authored by the gate's bot (`--bot-email`, default `eval-gate-bot@users.noreply.github.com`). Otherwise the gate fails with `baseline_edited` and names the commits. A branch that deletes the base's baseline fails with `baseline_missing`.
+
+The compared-against baseline (input) is chosen in this order:
+
+1. `--baseline PATH`: a file. This is the stage handoff, where the quality stage reads the retrieval stage's output.
+2. `--baseline-ref REF`: `git show REF:evals/baseline.json`.
+3. `--base-ref REF`: the same, from the base.
+4. The working-tree `evals/baseline.json`, for local runs without a ref.
+
+`--write-baseline [PATH]` (output) writes the ratcheted baseline on a pass. It writes to `PATH`, or with no `PATH` to `--baseline`, else `evals/baseline.json`.
+
+A sample whose evidence quotes changed sets a new evidence-hit baseline. It is listed as `dataset/sample evidence re-baselined: old -> new` in the output and under `evidence_resets` in the `--result` JSON.
 
 Logs go to `evals/logs/gate` (`--log-dir` to change). To re-check a finished run without re-running it, use `decide` with the same options:
 
@@ -36,7 +53,16 @@ Logs go to `evals/logs/gate` (`--log-dir` to change). To re-check a finished run
 uv run python evals/gate_cli.py decide --stage quality --log-dir evals/logs/gate
 ```
 
-On a pass, `--write-baseline [PATH]` writes the ratcheted baseline (over `evals/baseline.json` by default, or to `PATH` to preview it). In CI the baseline is only ever written this way, never by hand. Run the retrieval stage with `--write-baseline` before the quality stage so that the quality stage ratchets on top of it. `--result FILE` writes the verdict as JSON, including `baseline_digest`, which lets CI reuse a passing parent's result for the bot's baseline-only commit (`gate_cli.py reuse`).
+In CI the baseline is only ever written by `--write-baseline`, never by hand:
+
+```bash
+uv run python evals/gate_cli.py run --stage retrieval --base-ref "$BASE_SHA" \
+  --write-baseline evals/baseline.json --result eval-gate-result.json
+uv run python evals/gate_cli.py run --stage quality --base-ref "$BASE_SHA" \
+  --baseline evals/baseline.json --write-baseline evals/baseline.json --result eval-gate-result.json
+```
+
+The retrieval stage compares against the base's baseline. The quality stage compares against the retrieval stage's output, which was itself derived from the base's baseline. `--result FILE` writes the verdict as JSON, including `baseline_digest`, which lets CI reuse a passing parent's result for the bot's baseline-only commit (`gate_cli.py reuse`).
 
 The unit tests need none of the services: `uv run pytest`. They read saved Inspect logs from `tests/fixtures/logs`, which `uv run python tests/fixtures/make_logs.py` regenerates offline.
 

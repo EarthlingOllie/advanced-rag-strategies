@@ -184,3 +184,154 @@ def test_no_reuse_otherwise(tmp_path, capsys, overrides, paths, bot):
             '--baseline', baseline] + (['--head-is-bot'] if bot else [])
     assert cli(*argv) == 0
     assert capsys.readouterr().out.strip() == 'false'
+
+
+# --- review fixes: baseline from the base, renames, resets, error handling ----------
+
+S2_EVIDENCE = ['28 days of annual leave', 'capped at 40 EUR per day']
+
+
+def _s2_baseline(value, evidence=S2_EVIDENCE):
+    return Baseline(strategies={GATED_STRATEGY: {'handbook_qa': DatasetBaseline(
+        evidence_hit={'s2': SampleEvidence(value, evidence_digest(evidence))},
+    )}}).to_json()
+
+
+def _commit(repo, files, email='dev@example.com', message='change'):
+    for path, text in files.items():
+        target = repo / path
+        if text is None:
+            target.unlink()
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text)
+    import subprocess
+    subprocess.run(['git', '-C', str(repo), 'add', '-A'], check=True, capture_output=True)
+    subprocess.run(['git', '-C', str(repo), '-c', 'user.name=n', '-c', f'user.email={email}',
+                    'commit', '-q', '-m', message], check=True, capture_output=True)
+
+
+def _repo(tmp_path, monkeypatch, base_files):
+    repo = tmp_path / 'repo'
+    repo.mkdir()
+    _git(repo, 'init', '-q', '-b', 'main')
+    _commit(repo, {'README.md': 'base\n', **base_files}, message='base')
+    _git(repo, 'branch', 'base')
+    monkeypatch.setattr(gate_cli, 'ROOT', repo)
+    return repo
+
+
+def test_base_ref_lists_both_sides_of_a_rename_and_unquoted_paths(tmp_path, monkeypatch, capsys):
+    repo = _repo(tmp_path, monkeypatch, {'rag/x.py': 'x = 1\n' * 20})
+    (repo / 'lib').mkdir()
+    _git(repo, 'mv', 'rag/x.py', 'lib/x.py')
+    _commit(repo, {'docs/été.md': 'y\n'}, message='move')
+    assert gate_cli._changed_paths(gate_cli.build_parser().parse_args(['should-run', '--base-ref', 'base'])) == [
+        'docs/été.md', 'lib/x.py', 'rag/x.py',
+    ]
+    assert cli('should-run', '--base-ref', 'base') == 0
+    assert capsys.readouterr().out.strip() == 'true'
+
+
+def test_changed_paths_file_may_be_nul_separated(tmp_path, capsys):
+    f = tmp_path / 'changed.bin'
+    f.write_bytes(b'README.md\0rag/\xc3\xa9.py\0')
+    assert cli('should-run', '--changed-paths', f) == 0
+    assert capsys.readouterr().out.strip() == 'true'
+
+
+def test_base_ref_compares_against_the_base_baseline_not_the_head(tmp_path, monkeypatch, capsys):
+    repo = _repo(tmp_path, monkeypatch, {BASELINE_PATH: _s2_baseline(1.0)})
+    # The bot's commit may change the head baseline; the run is still compared against the base.
+    _commit(repo, {BASELINE_PATH: _s2_baseline(0.0)}, email=gate_cli.BOT_EMAIL)
+    code = cli('decide', '--stage', 'retrieval', '--log-dir', LOGS, '--base-ref', 'base')
+    assert code == 1
+    assert 'handbook_qa/s2 evidence_hit: baseline 1, new 0.5' in capsys.readouterr().out
+
+
+def test_head_baseline_edited_by_a_non_bot_commit_fails(tmp_path, monkeypatch, capsys):
+    repo = _repo(tmp_path, monkeypatch, {BASELINE_PATH: _s2_baseline(1.0)})
+    _commit(repo, {BASELINE_PATH: _s2_baseline(0.0), 'rag/retriever.py': 'x\n'})
+    result = tmp_path / 'result.json'
+    code = cli('decide', '--stage', 'retrieval', '--log-dir', LOGS, '--base-ref', 'base', '--result', result)
+    assert code == 1
+    out = capsys.readouterr().out
+    assert 'baseline_edited' in out and 'dev@example.com' in out
+    assert any('baseline_edited' in r for r in json.loads(result.read_text())['reasons'])
+
+
+def test_non_bot_edit_that_is_reverted_is_fine(tmp_path, monkeypatch):
+    repo = _repo(tmp_path, monkeypatch, {BASELINE_PATH: _s2_baseline(0.5)})
+    _commit(repo, {BASELINE_PATH: _s2_baseline(0.0)})
+    _commit(repo, {BASELINE_PATH: _s2_baseline(0.5)})
+    assert cli('decide', '--stage', 'retrieval', '--log-dir', LOGS, '--base-ref', 'base') == 0
+
+
+@pytest.mark.parametrize('email, expected', [('dev@example.com', 1), (gate_cli.BOT_EMAIL, 0)])
+def test_bootstrap_with_a_head_baseline_is_only_allowed_from_the_bot(tmp_path, monkeypatch, capsys, email, expected):
+    repo = _repo(tmp_path, monkeypatch, {})
+    _commit(repo, {BASELINE_PATH: _s2_baseline(0.0)}, email=email)
+    assert cli('decide', '--stage', 'retrieval', '--log-dir', LOGS, '--base-ref', 'base') == expected
+    if expected:
+        assert 'baseline_edited' in capsys.readouterr().out
+
+
+def test_bot_email_is_configurable(tmp_path, monkeypatch):
+    repo = _repo(tmp_path, monkeypatch, {})
+    _commit(repo, {BASELINE_PATH: _s2_baseline(0.0)}, email='other-bot@example.com')
+    assert cli('decide', '--stage', 'retrieval', '--log-dir', LOGS, '--base-ref', 'base',
+               '--bot-email', 'other-bot@example.com') == 0
+
+
+def test_bootstrap_write_baseline_defaults_to_the_repo_baseline(tmp_path, monkeypatch):
+    repo = _repo(tmp_path, monkeypatch, {})
+    assert cli('decide', '--stage', 'retrieval', '--log-dir', LOGS, '--base-ref', 'base', '--write-baseline') == 0
+    assert load_baseline(repo / BASELINE_PATH).strategies[GATED_STRATEGY]['handbook_qa'].evidence_hit
+
+
+def test_baseline_ref_overrides_the_ref_the_baseline_is_read_from(tmp_path, monkeypatch, capsys):
+    repo = _repo(tmp_path, monkeypatch, {})
+    _commit(repo, {BASELINE_PATH: _s2_baseline(1.0)}, email=gate_cli.BOT_EMAIL)
+    _git(repo, 'branch', 'other')
+    code = cli('decide', '--stage', 'retrieval', '--log-dir', LOGS, '--baseline-ref', 'other')
+    assert code == 1
+    assert 'baseline 1, new 0.5' in capsys.readouterr().out
+
+
+def test_baseline_path_is_the_stage_handoff_and_overrides_the_base(tmp_path, monkeypatch):
+    _repo(tmp_path, monkeypatch, {BASELINE_PATH: _s2_baseline(0.5)})
+    handoff = tmp_path / 'retrieval-baseline.json'
+    handoff.write_text(_s2_baseline(1.0))
+    assert cli('decide', '--stage', 'retrieval', '--log-dir', LOGS, '--base-ref', 'base',
+               '--baseline', handoff) == 1
+
+
+def test_baseline_path_and_baseline_ref_together_are_an_error(tmp_path, capsys):
+    assert cli('decide', '--stage', 'retrieval', '--log-dir', LOGS, '--baseline', tmp_path / 'b.json',
+               '--baseline-ref', 'main') == 2
+
+
+def test_evidence_resets_are_printed_and_recorded(tmp_path, capsys):
+    baseline, result = tmp_path / 'baseline.json', tmp_path / 'result.json'
+    baseline.write_text(_s2_baseline(1.0, evidence=['an older quote']))
+    assert cli('decide', '--stage', 'retrieval', '--log-dir', LOGS, '--baseline', baseline, '--result', result) == 0
+    assert 'handbook_qa/s2 evidence re-baselined: 1 -> 0.5' in capsys.readouterr().out
+    assert json.loads(result.read_text())['evidence_resets'] == ['handbook_qa/s2 evidence re-baselined: 1 -> 0.5']
+
+
+def test_unexpected_exception_is_an_error_not_a_gate_failure(tmp_path, monkeypatch, capsys):
+    def boom(*_):
+        raise KeyError('evidence_hash')
+    monkeypatch.setattr(gate_cli, 'summarize', boom)
+    assert cli('decide', '--stage', 'retrieval', '--log-dir', LOGS, '--baseline', tmp_path / 'b.json') == 2
+    assert 'KeyError' in capsys.readouterr().err
+
+
+def test_reuse_error_falls_back_to_running_the_evals(tmp_path, capsys):
+    baseline, parent = _reuse_setup(tmp_path)
+    parent.write_text('{not json')
+    code = cli('reuse', '--changed-paths', paths_file(tmp_path, BASELINE_PATH), '--head-is-bot',
+               '--parent-result', parent, '--baseline', baseline)
+    captured = capsys.readouterr()
+    assert code == 0 and captured.out.strip() == 'false'
+    assert 'running the evals' in captured.err

@@ -90,3 +90,39 @@ def test_missing_dataset_is_an_error():
 def test_mixed_stages_are_an_error():
     with pytest.raises(RunSummaryError, match='one gate stage'):
         summarize(_logs('retrieval') + _logs('quality'))
+
+
+def test_duplicate_sample_ids_are_an_error_not_collapsed():
+    logs = _logs('retrieval')
+    handbook = _handbook(logs)
+    handbook.samples.append(handbook.samples[0].model_copy(deep=True))
+    with pytest.raises(RunSummaryError, match='more than once'):
+        summarize(logs)
+
+
+def test_datasets_outside_the_gate_are_an_error():
+    logs = _logs('retrieval')
+    extra = _handbook(logs).model_copy(deep=True)
+    extra.eval.metadata['dataset'] = 'stray_qa'
+    with pytest.raises(RunSummaryError, match='stray_qa'):
+        summarize(logs + [extra])
+
+
+def test_read_stage_logs_keeps_only_the_gate_datasets():
+    logs = read_stage_logs(LOGS, 'retrieval', datasets=('handbook_qa',))
+    assert [log.eval.metadata['dataset'] for log in logs] == ['handbook_qa']
+
+
+def test_logs_from_different_runs_are_an_error():
+    logs = _logs('retrieval')
+    _handbook(logs).eval.run_id = 'another-run'
+    with pytest.raises(RunSummaryError, match='one run'):
+        summarize(logs)
+
+
+@pytest.mark.parametrize('metadata', [None, {'stage': 'retrieval', 'strategy': 'hybrid'}])
+def test_missing_task_metadata_is_an_error(metadata):
+    logs = _logs('retrieval')
+    _handbook(logs).eval.metadata = metadata
+    with pytest.raises(RunSummaryError):
+        summarize(logs)

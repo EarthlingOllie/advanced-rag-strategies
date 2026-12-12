@@ -8,6 +8,9 @@ strategy, dataset, dataset hash and judge model. Unscored samples are sorted thr
   `judge_failures`, which fail the gate (ADR-0002);
 - anything else (an invalid sample, a missing score, a failed run): not a judge failure and
   not something the gate can rule on, so `RunSummaryError` is raised and the run errors out.
+
+The logs must come from one Inspect run (one `eval()` call), cover exactly the gate datasets,
+and score each sample once: a repeated sample id (epochs > 1) is an error, not a silent overwrite.
 """
 import math
 from pathlib import Path
@@ -36,10 +39,25 @@ def _is_unscored(value) -> bool:
     return value is None or (isinstance(value, float) and math.isnan(value))
 
 
+def _metadata(log: EvalLog) -> dict:
+    return log.eval.metadata or {}
+
+
+def _required(log: EvalLog, key: str) -> str:
+    value = _metadata(log).get(key)
+    if not value:
+        raise RunSummaryError(f'eval log {log.location or log.eval.task}: task metadata has no {key!r}')
+    return value
+
+
 def _evidence_result(log: EvalLog, dataset: str) -> dict[str, SampleEvidence]:
     hits: dict[str, SampleEvidence] = {}
+    seen: set[str] = set()
     for sample in log.samples or []:
         sample_id = str(sample.id)
+        if sample_id in seen:
+            raise RunSummaryError(f'{dataset}/{sample_id}: scored more than once (epochs > 1 is not supported)')
+        seen.add(sample_id)
         score = (sample.scores or {}).get('evidence_hit')
         if score is None:
             raise RunSummaryError(f'{dataset}/{sample_id}: no evidence_hit score')
@@ -82,29 +100,33 @@ def summarize(logs: list[EvalLog], datasets: tuple[str, ...] = GATE_DATASETS) ->
     if not logs:
         raise RunSummaryError('no eval logs to summarise')
 
-    stages = {log.eval.metadata.get('stage') for log in logs}
-    strategies = {log.eval.metadata.get('strategy') for log in logs}
+    stages = {_metadata(log).get('stage') for log in logs}
+    strategies = {_metadata(log).get('strategy') for log in logs}
     if len(stages) != 1 or not stages <= set(STAGES):
         raise RunSummaryError(f'logs must come from one gate stage, found {sorted(map(str, stages))}')
     if len(strategies) != 1:
         raise RunSummaryError(f'logs must come from one strategy, found {sorted(map(str, strategies))}')
     [stage], [strategy] = stages, strategies
+    if len({log.eval.run_id for log in logs}) != 1:
+        raise RunSummaryError('logs must come from one run of the stage; re-run it or point --log-dir at one run')
 
     results: dict[str, DatasetResult] = {}
     generation_models, judge_models = set(), set()
     for log in logs:
-        dataset = log.eval.metadata['dataset']
+        dataset = _required(log, 'dataset')
+        if dataset not in datasets:
+            raise RunSummaryError(f'{dataset}: not a gate dataset (expected {", ".join(datasets)})')
         if log.status != 'success':
             raise RunSummaryError(f'{dataset}: eval run did not complete (status {log.status})')
         if dataset in results:
             raise RunSummaryError(f'{dataset}: more than one log')
-        result = DatasetResult(dataset_hash=log.eval.metadata['dataset_hash'])
+        result = DatasetResult(dataset_hash=_required(log, 'dataset_hash'))
         if stage == 'retrieval':
             result.evidence_hit = _evidence_result(log, dataset)
         else:
             result.quality, result.judge_failures = _quality_result(log, dataset)
             generation_models.add(log.eval.model)
-            judge_models.add(log.eval.metadata.get('judge_model'))
+            judge_models.add(_metadata(log).get('judge_model'))
         results[dataset] = result
 
     missing = [d for d in datasets if d not in results]
@@ -121,8 +143,8 @@ def summarize(logs: list[EvalLog], datasets: tuple[str, ...] = GATE_DATASETS) ->
     )
 
 
-def read_stage_logs(log_dir: Path, stage: str) -> list[EvalLog]:
-    """The newest log per dataset for `stage` in `log_dir`."""
+def read_stage_logs(log_dir: Path, stage: str, datasets: tuple[str, ...] = GATE_DATASETS) -> list[EvalLog]:
+    """The newest log per gate dataset for `stage` in `log_dir` (other datasets are ignored)."""
     newest: dict[str, tuple[str, object]] = {}
     for info in list_eval_logs(str(log_dir)):
         header = read_eval_log(info, header_only=True)
@@ -130,6 +152,8 @@ def read_stage_logs(log_dir: Path, stage: str) -> list[EvalLog]:
         if metadata.get('stage') != stage:
             continue
         dataset = metadata.get('dataset')
+        if dataset not in datasets:
+            continue
         if dataset not in newest or header.eval.created > newest[dataset][0]:
             newest[dataset] = (header.eval.created, info)
     return [read_eval_log(info) for _, info in newest.values()]
