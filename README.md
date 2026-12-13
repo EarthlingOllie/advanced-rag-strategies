@@ -53,7 +53,25 @@ Logs go to `evals/logs/gate` (`--log-dir` to change). To re-check a finished run
 uv run python evals/gate_cli.py decide --stage quality --log-dir evals/logs/gate
 ```
 
-In CI the baseline is only ever written by `--write-baseline`, never by hand:
+### In CI: three stages
+
+On a pull request, `.github/workflows/eval-gate.yml` runs the gate as three jobs, each gating the next, so the PR checks read in order:
+
+```mermaid
+flowchart LR
+    U["1 · Unit tests<br/>pytest + dataset precheck"] --> E["2 · Evidence hit<br/>retrieval stage"]
+    E -- "retrieval baseline (artifact)" --> F["3 · Full eval suite<br/>quality stage"]
+    F -. "baseline ratcheted" .-> R["ratchet-baseline<br/>bot commit"]
+    U & E & F --> G{{"eval-gate<br/>(required check)"}}
+```
+
+1. **1 · Unit tests** (`unit-tests`): `uv run pytest` and the dataset precheck. No secrets, no models service.
+2. **2 · Evidence hit** (`evidence-hit`): decides whether the evals run at all (a PR that touches no eval-relevant path passes here; the bot's baseline-only commit reuses its parent's result), then runs the retrieval stage against the base's baseline. Needs the models service, no API key.
+3. **3 · Full eval suite** (`full-suite`): the quality stage, ratcheting on top of the baseline the evidence-hit job handed over as an artifact. The only stage with `ANTHROPIC_API_KEY`. Skipped when stage 2 decided the evals need not run.
+
+`eval-gate`, the required check, always reports: it passes only if every stage passed or was legitimately skipped. When the full suite ratchets the baseline, `ratchet-baseline` commits it to the PR branch.
+
+In CI the baseline is only ever written by `--write-baseline`, never by hand (each command in its own job; the second job first restores the first one's `evals/baseline.json`):
 
 ```bash
 uv run python evals/gate_cli.py run --stage retrieval --base-ref "$BASE_SHA" \

@@ -6,8 +6,8 @@ Manual steps for the repository owner to switch on the `eval-gate` check (`.gith
 
 Settings → Secrets and variables → Actions → Repository secrets:
 
-- [ ] `ANTHROPIC_API_KEY`: an Anthropic API key for the quality stage (generation and judge models, pinned in `rag/models.py`). Without it the quality stage exits with an error and the gate fails. The retrieval stage does not use it.
-- [ ] `EVAL_GATE_PAT`: the token from step 2. Only the `ratchet-baseline` job sees it, and that job runs none of the PR's code: it checks out the PR head afresh, copies in the baseline the `eval-gate` job handed over as an artifact, refuses if anything but `evals/baseline.json` changed, and pushes with git hooks off and the token in an HTTP header. If the secret is missing, a run that ratchets the baseline fails `eval-gate`.
+- [ ] `ANTHROPIC_API_KEY`: an Anthropic API key for the quality stage (the `3 · Full eval suite` job; generation and judge models, pinned in `rag/models.py`). Without it the quality stage exits with an error and the gate fails. The retrieval stage does not use it.
+- [ ] `EVAL_GATE_PAT`: the token from step 2. Only the `ratchet-baseline` job sees it, and that job runs none of the PR's code: it checks out the PR head afresh, copies in the baseline the `full-suite` job handed over as an artifact, refuses if anything but `evals/baseline.json` changed, and pushes with git hooks off and the token in an HTTP header. If the secret is missing, a run that ratchets the baseline fails `eval-gate`.
 - [ ] Set a spend limit or usage alert on the Anthropic key's workspace. Every push to a PR that touches an eval-relevant path is a paid quality-stage run.
 
 `GITHUB_TOKEN` needs no set-up: the jobs request `contents: read`, `packages: read` and `actions: read` themselves. If Settings → Actions → General → Workflow permissions is set to restrict the default token, these explicit job permissions still apply.
@@ -44,12 +44,14 @@ Anyone can claim the bot's email in a commit, so the identity is a filter, not p
 - [ ] Give the eval gate read access to the package, either way:
   - make it public: your profile → Packages → `advanced-rag-strategies-models` → Package settings → Change visibility → Public; or
   - keep it private and grant this repo access: Package settings → Manage Actions access → Add repository → this repo, role **Read**. (A package pushed by this repo's workflow is usually linked to it already; check that the repo is listed.)
-- [ ] Check: a gate run's "Get the models image" step succeeds. If it fails with "Could not pull", the repo cannot read the package.
+- [ ] Check: the "Get the models image" step of a gate run's `2 · Evidence hit` job succeeds. If it fails with "Could not pull", the repo cannot read the package.
 - [ ] For `docker compose up` locally, `latest` follows `main`. To match CI exactly, pull the tree tag instead: `docker pull ghcr.io/<owner>/advanced-rag-strategies-models:$(git rev-parse HEAD:models)`.
 
 ## 4. Branch ruleset on `main`
 
-The required check must be named `eval-gate` (the job name). It only appears in the picker after the workflow has run at least once, so do this after the first gate run (step 5).
+The workflow runs three stages, each gating the next: **1 · Unit tests** (`unit-tests`: pytest and the dataset precheck, no secrets), **2 · Evidence hit** (`evidence-hit`: the should-run and reuse checks, then the retrieval stage; no API key) and **3 · Full eval suite** (`full-suite`: the quality stage, the only job with `ANTHROPIC_API_KEY`). A final `eval-gate` job always runs and passes only if every stage passed or was legitimately skipped (no eval-relevant change, or a reused parent result).
+
+The required check must be named `eval-gate` (that final job's name). Do not require the stage checks (`1 · Unit tests` and so on): `eval-gate` already covers them, and `3 · Full eval suite` is skipped on PRs that need no evals. It only appears in the picker after the workflow has run at least once, so do this after the first gate run (step 5).
 
 - [ ] Settings → Rules → Rulesets → New branch ruleset. Target: the default branch (`main`). Enforcement: Active.
 - [ ] Enable **Require status checks to pass**, add `eval-gate` (source: GitHub Actions), and tick **Require branches to be up to date before merging**. Being up to date is what makes every PR judged against the latest baseline.
@@ -63,7 +65,7 @@ The required check must be named `eval-gate` (the job name). It only appears in 
 - [ ] Do not enable the **merge queue**. The gate ratchets the baseline on the PR branch, which a queue cannot do; an eval-relevant change in a `merge_group` run fails with an error that says so.
 - [ ] Restrict who can run workflows by hand: only people with write access can dispatch `models-image`, and it publishes only from `main`.
 
-PRs that change no eval-relevant path still get a passing `eval-gate` (the job reports a pass without running evals), so the required check never blocks a docs-only PR. Changing a PR's base branch re-runs the gate; editing its title or body does not (that run's jobs are named `eval-gate (not run)`, so they never stand in for the real check).
+PRs that change no eval-relevant path still get a passing `eval-gate` (unit tests run; evidence hit reports a pass without running evals, and the full suite is skipped), so the required check never blocks a docs-only PR. Changing a PR's base branch re-runs the gate; editing its title or body does not (that run's jobs are named `... (not run)`, e.g. `eval-gate (not run)`, so they never stand in for the real checks).
 
 Pushes to `main` run the `index-cache` job, which builds the vector indexes and saves them to the Actions cache under `main`, so a new PR starts with warm indexes.
 
@@ -73,9 +75,9 @@ There is no committed `evals/baseline.json` yet. While `main` has none, every ga
 
 - [ ] Do steps 1 to 3 first.
 - [ ] Open (or push to) the PR. The run shows a "bootstrap run" notice.
-- [ ] Wait for the run to pass and the `ratchet-baseline` job to push `Ratchet eval baseline`. The run on that commit should report "reusing the passing result of <parent sha>" and pass in a minute or two.
+- [ ] Wait for the three stages and `eval-gate` to pass and the `ratchet-baseline` job to push `Ratchet eval baseline`. The run on that commit should report "reusing the passing result of <parent sha>" and pass in a minute or two.
 - [ ] Review the baseline in the PR diff before merging: every sample has an evidence hit, quality means look plausible, both model IDs are recorded. A new sample that misses its evidence sets a baseline of its own miss; fix such samples before merging rather than lock them in.
-- [ ] Download the `eval-gate-logs-<sha>` artifact if you want to inspect individual samples (`uv run inspect view` on the unzipped logs).
+- [ ] Download the `eval-gate-logs-retrieval-<sha>` and `eval-gate-logs-quality-<sha>` artifacts if you want to inspect individual samples (`uv run inspect view` on the unzipped logs).
 - [ ] Then add the ruleset (step 4).
 
 To re-baseline later, the rules in `CONTEXT.md` apply: a changed dataset re-baselines its quality metrics, a changed model ID re-baselines all quality metrics. Never edit `evals/baseline.json` by hand (the gate compares against the base's baseline, and fails with `baseline_edited` when a commit not authored by the bot changed it), and never delete it: once `main` has a baseline, a PR without one fails the gate (`baseline_missing`) instead of bootstrapping again.
