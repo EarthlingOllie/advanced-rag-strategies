@@ -14,9 +14,9 @@ Terms used by the eval gate. Use them, as written here, in code names, CLI outpu
 
 ## Baseline and ratchet
 
-**Baseline** — the committed record of what "good" currently looks like for the gated strategy (`evals/baseline.json`), keyed by gated strategy, then dataset. Per dataset it holds the dataset hash, the generation and judge model IDs, the per-sample evidence-hit scores and the per-metric quality means. It is written only by the gate decision's ratchet output, never by hand.
+**Baseline** — the committed record of what "good" currently looks like for the gated strategy (`evals/baseline.json`), keyed by gated strategy, then dataset. Per dataset it holds the dataset hash, the generation and judge model IDs, the per-sample evidence-hit scores and the per-metric quality means. It is written only by the gate decision's ratchet output, never by hand ([ADR-0005](docs/adr/0005-baseline-bootstrap.md)).
 
-**Tolerance** — how far a dataset's quality-metric mean may fall below its baseline before the gate fails: 0.15 for `factual_correctness`, 0.10 for every other quality metric ([ADR-0003](docs/adr/0003-per-metric-tolerance.md)). It absorbs judge noise. It does not apply to evidence hit, which is deterministic.
+**Tolerance** — how far a dataset's quality-metric mean may fall below its baseline before the gate fails: 0.15 for `factual_correctness`, 0.10 for every other quality metric ([ADR-0003](docs/adr/0003-per-metric-tolerance.md)). It absorbs judge noise, including the noise accepted by not pinning temperature ([ADR-0004](docs/adr/0004-no-temperature-pinning.md)). It does not apply to evidence hit, which is deterministic.
 
 **Regression** — a result worse than the baseline by more than the gate allows:
 - evidence hit: any sample whose score is below its baseline score (no tolerance);
@@ -34,7 +34,7 @@ The ratchet is asymmetric on purpose: without it, repeated within-tolerance drop
 
 A PR that changes both the eval datasets and the retrieval code is rejected, so a code regression can't hide inside a re-baseline.
 
-**Bootstrap** — a gate run on a PR whose base has no committed baseline. Both stages run, every sample and metric sets its own baseline, and the gate passes (judge failures still fail it). The both-changed rejection does not apply, since there is nothing to compare against. Once `main` has a baseline, a PR that removes it fails the gate rather than bootstrapping again.
+**Bootstrap** — a gate run on a PR whose base has no committed baseline. Both stages run, every sample and metric sets its own baseline, and the gate passes (judge failures still fail it). The both-changed rejection does not apply, since there is nothing to compare against. Once `main` has a baseline, a PR that removes it fails the gate rather than bootstrapping again. See [ADR-0005](docs/adr/0005-baseline-bootstrap.md).
 
 ## Datasets and metrics
 
