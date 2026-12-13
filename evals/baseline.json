@@ -1,0 +1,156 @@
+{
+  "models": {
+    "generation": "anthropic/claude-sonnet-5-5",
+    "judge": "anthropic/claude-sonnet-5-5"
+  },
+  "strategies": {
+    "hybrid": {
+      "generated_qa": {
+        "dataset_hash": "c5682e8f967c988305f5db198a7e1b1a9ea1326f7c1b4c133ef9af63bbdd07ed",
+        "quality": {
+          "context_precision": 0.9791666665822917,
+          "context_recall": 0.9791666666666666,
+          "factual_correctness": 0.53625,
+          "faithfulness": 0.9754464285714286
+        },
+        "evidence_hit": {
+          "gen-01": {
+            "value": 1.0,
+            "evidence_hash": "5d99fd623bb0308e28030db6b555d3c1b6cb5d55ef1814102061bd0ea3b0b093"
+          },
+          "gen-02": {
+            "value": 1.0,
+            "evidence_hash": "765a6038d4d6d426a2fe4cd6393405cb182647e54d20ae2914d385f7d1abb84a"
+          },
+          "gen-03": {
+            "value": 1.0,
+            "evidence_hash": "e37bc80c8bfc18da9056945a3e329fb1931d2020917cd303851032af8e0ba739"
+          },
+          "gen-04": {
+            "value": 1.0,
+            "evidence_hash": "2349fa4c96795de4da50fd2a3155cd4e528d126569724c0afec9b097c3c60472"
+          },
+          "gen-05": {
+            "value": 1.0,
+            "evidence_hash": "36f5ce7fba117ac2d592067949b4e9bb90c1e6ef883d0f568973afe2189142f2"
+          },
+          "gen-06": {
+            "value": 1.0,
+            "evidence_hash": "64cca4aa05573d1aace75023a4f032c2dc521a41e9d6760405e53917a4c05f81"
+          },
+          "gen-07": {
+            "value": 1.0,
+            "evidence_hash": "ed3b9d0b7f18d7ea7a8230d11a109ec6127061efe1dfaa45eb40801d8ffe65be"
+          },
+          "gen-08": {
+            "value": 1.0,
+            "evidence_hash": "63f6fe486364f1364122aa78246e7dc15365a17bbd521fe60fc22d397ca0cd2e"
+          },
+          "gen-09": {
+            "value": 1.0,
+            "evidence_hash": "e4988c2c9bcf979e0cb4875a3855c20f97716a3e001fc4e4d5b9828704b6cb77"
+          },
+          "gen-10": {
+            "value": 1.0,
+            "evidence_hash": "4141cfa8a3b2366d7a674663294ac3f02451d1d66f1febf041882a9962e59d91"
+          },
+          "gen-11": {
+            "value": 1.0,
+            "evidence_hash": "274c6acbad0e6ccc70d73940210ce08dc706e64439a4fcbfb55e7664ce23ab19"
+          },
+          "gen-12": {
+            "value": 1.0,
+            "evidence_hash": "fb03aca16d527e78853f46c424fe9fa10fa3084aabce2f8393d22032ed495b54"
+          },
+          "gen-13": {
+            "value": 1.0,
+            "evidence_hash": "a15181b9b6175e4d77c3bc033d726311343a1f0e2b5dba31a8cd00812e9a5497"
+          },
+          "gen-14": {
+            "value": 1.0,
+            "evidence_hash": "11e8c282e291a0f5b0ba6dbfcf0b0e539f65b22ec5298edf0a9fb3d5f283b8f2"
+          },
+          "gen-15": {
+            "value": 1.0,
+            "evidence_hash": "40f3e650d1421a69ccd53138bccdbdcf8836519da6801b9a8653d18ac9870c0a"
+          },
+          "gen-16": {
+            "value": 1.0,
+            "evidence_hash": "02710014230c262d0f7b72f793ee3dcf3b1674cb3ae40f0807de29ef7ca4079c"
+          }
+        }
+      },
+      "handbook_qa": {
+        "dataset_hash": "6b075b118f8e86293cb4c0325a9af9dee544cbcf51c21508afee8e3a8386bf25",
+        "quality": {
+          "context_precision": 0.8888888888194444,
+          "context_recall": 0.9666666666666667,
+          "factual_correctness": 0.579,
+          "faithfulness": 0.9939393939393939
+        },
+        "evidence_hit": {
+          "leave-carryover": {
+            "value": 1.0,
+            "evidence_hash": "3b0677270b0f17ac7ac33aa0fe63045c2b57f6ca9eeebd9914d3178733104ae1"
+          },
+          "lost-laptop-deadline": {
+            "value": 1.0,
+            "evidence_hash": "dd855ac0a8b46958ff482ace4aa1c072287202dadc897bc8f2bc1a3869d487c0"
+          },
+          "mileage-rate": {
+            "value": 1.0,
+            "evidence_hash": "d305934f5668b8523e2812c2369aa5fc1fbda93ff694ad178586de26cf17ce96"
+          },
+          "multi-abroad-company-travel": {
+            "value": 1.0,
+            "evidence_hash": "f31ba9db3287f5f73c64cedd3447398bcfeb8f9565874ad692ad6c844008b7a6"
+          },
+          "multi-contractor-hotel": {
+            "value": 1.0,
+            "evidence_hash": "af25c70648bfd0df167afa737275c113e4f03ff2d2ab7c1e64ee0aab11e1542e"
+          },
+          "multi-firmware-freeze": {
+            "value": 1.0,
+            "evidence_hash": "de187c85696522bcc33b23f826f616af6cda8510eaf66a821486cfd611087d2b"
+          },
+          "multi-part-time-floor-allowance": {
+            "value": 1.0,
+            "evidence_hash": "17a11dd02b642c21596cec879870cebf74c24a79116375276c4ac99e8f9ea2d9"
+          },
+          "multi-senior-overtime": {
+            "value": 1.0,
+            "evidence_hash": "1edb4495829ba0a5c8630e590ff7938086f51e7468ce6b6c1128dab6194f4a47"
+          },
+          "sick-doctors-note": {
+            "value": 1.0,
+            "evidence_hash": "06fc5ab42223822e519800077fb3a0f690999f1c36faf53ef832c397d4ebe1ab"
+          },
+          "trap-bonus-rating": {
+            "value": 1.0,
+            "evidence_hash": "c5cb23ff1c176c5e25bbceaae6b31fe204ce8250a6c56fdf5788a02dbf5611e1"
+          },
+          "trap-commute-remote-day": {
+            "value": 1.0,
+            "evidence_hash": "599d537af7ec477375424a1e220ecc6d41ea16c84562429cba8591b071a9ec39"
+          },
+          "trap-friday-deploy": {
+            "value": 1.0,
+            "evidence_hash": "898ea0d59d29f38ba7bbb877a14571fbcaffc32d0f3ee7ee478766643d2645fe"
+          },
+          "trap-sabbatical-pay": {
+            "value": 1.0,
+            "evidence_hash": "359ceeadc52a2c3f1369dfdac07bf4bf0451a8ccaf077bd6d62d7100db2b8e9f"
+          },
+          "trap-volunteering-carryover": {
+            "value": 1.0,
+            "evidence_hash": "8a8d9754819e5c584c21522fd03a7ac8f3430399331e1fca1a2d8c48e207e11a"
+          },
+          "vacation-allowance": {
+            "value": 1.0,
+            "evidence_hash": "3f2c8b905aa2f5a6d2df251ddd023ab012251833f12993acd839fc6293b77db6"
+          }
+        }
+      }
+    }
+  }
+}
