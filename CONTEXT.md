@@ -16,15 +16,15 @@ Terms used by the eval gate. Use them, as written here, in code names, CLI outpu
 
 **Baseline** — the committed record of what "good" currently looks like for the gated strategy (`evals/baseline.json`), keyed by gated strategy, then dataset. Per dataset it holds the dataset hash, the generation and judge model IDs, the per-sample evidence-hit scores and the per-metric quality means. It is written only by the gate decision's ratchet output, never by hand.
 
-**Tolerance** — how far a dataset's quality-metric mean may fall below its baseline before the gate fails: 0.05. It absorbs judge noise. It does not apply to evidence hit, which is deterministic.
+**Tolerance** — how far a dataset's quality-metric mean may fall below its baseline before the gate fails: 0.10 for `factual_correctness`, 0.05 for every other quality metric ([ADR-0003](docs/adr/0003-per-metric-tolerance.md)). It absorbs judge noise. It does not apply to evidence hit, which is deterministic.
 
 **Regression** — a result worse than the baseline by more than the gate allows:
 - evidence hit: any sample whose score is below its baseline score (no tolerance);
-- quality metrics: a dataset mean more than the tolerance below its baseline mean.
+- quality metrics: a dataset mean more than its metric's tolerance below its baseline mean.
 
 **Ratchet** — on a passing run, the update that raises the baseline and never lowers it:
 - evidence hit ratchets to the new per-sample scores (a pass means none went down);
-- a quality-metric mean ratchets only when it beats its baseline by more than the tolerance, so a lucky judge run can't raise the bar beyond what honest PRs can meet.
+- a quality-metric mean ratchets only when it beats its baseline by more than its metric's tolerance, so a lucky judge run can't raise the bar beyond what honest PRs can meet.
 
 The ratchet is asymmetric on purpose: without it, repeated within-tolerance drops would erode quality one PR at a time. If the ratcheted baseline differs from the committed one, CI pushes it to the PR branch as a bot baseline-only commit ([ADR-0001](docs/adr/0001-in-pr-baseline-ratchet.md)).
 
