@@ -6,10 +6,11 @@ runs share the same pass/fail logic. Rules (issue #1, ADR-0001, ADR-0002):
 - Evidence hit is compared per sample, by sample id. Any sample below its baseline
   fails the gate. A sample that is new, or whose evidence quotes changed, sets its own
   baseline, even if it misses.
-- Quality metrics are compared per dataset mean. A mean more than TOLERANCE below its
-  baseline fails the gate. Any sample the judge failed to score fails the gate.
+- Quality metrics are compared per dataset mean. A mean more than its metric's tolerance
+  (TOLERANCES, else DEFAULT_TOLERANCE; ADR-0003) below its baseline fails the gate. Any
+  sample the judge failed to score fails the gate.
 - On a pass the baseline ratchets: evidence hit to the new per-sample values, a quality
-  metric only when it beats its baseline by more than TOLERANCE. The baseline never
+  metric only when it beats its baseline by more than its tolerance. The baseline never
   moves down except on a re-baseline.
 - Quality metrics re-baseline (take the new values, even lower ones) when the dataset's
   hash or the generation/judge model IDs change.
@@ -39,14 +40,17 @@ from enum import Enum
 from pathlib import Path
 from typing import Any
 
-TOLERANCE = 0.05
+# How far a quality-metric dataset mean may fall below its baseline (ADR-0003).
+# factual_correctness is noisier run to run (stderr about 0.07), so it gets more room.
+DEFAULT_TOLERANCE = 0.05
+TOLERANCES: dict[str, float] = {'factual_correctness': 0.10}
 GATED_STRATEGY = 'hybrid'
 # The datasets both gate stages run on, for the gated strategy.
 GATE_DATASETS = ('handbook_qa', 'generated_qa')
 QUALITY_METRICS = ('context_recall', 'context_precision', 'faithfulness', 'factual_correctness')
 BASELINE_PATH = 'evals/baseline.json'
 
-# Comparisons allow for float noise so that a drop of exactly TOLERANCE passes.
+# Comparisons allow for float noise so that a drop of exactly the tolerance passes.
 _EPSILON = 1e-9
 
 # Paths that make a PR run the evals; any other PR passes the gate without running them.
@@ -194,6 +198,10 @@ def evidence_digest(evidence: list[str]) -> str:
 
 def dataset_digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def tolerance_for(metric: str) -> float:
+    return TOLERANCES.get(metric, DEFAULT_TOLERANCE)
 
 
 def _matches(path: str, prefixes: tuple[str, ...], files: tuple[str, ...] = ()) -> bool:
@@ -361,13 +369,14 @@ def decide(run_summary: RunSummary | None, baseline: Baseline, change: ChangeCon
             dataset_hash, quality = result.dataset_hash, dict(old.quality)
             for metric, new_mean in sorted(result.quality.items()):
                 previous_mean = old.quality.get(metric)
+                tolerance = tolerance_for(metric)
                 if new_mean is None or math.isnan(new_mean):
-                    reasons.append(Reason(dataset, None, metric, previous_mean, None, TOLERANCE, 'no mean'))
+                    reasons.append(Reason(dataset, None, metric, previous_mean, None, tolerance, 'no mean'))
                 elif rebaseline or previous_mean is None:
                     quality[metric] = new_mean
-                elif new_mean < previous_mean - TOLERANCE - _EPSILON:
-                    reasons.append(Reason(dataset, None, metric, previous_mean, new_mean, TOLERANCE))
-                elif new_mean > previous_mean + TOLERANCE + _EPSILON:
+                elif new_mean < previous_mean - tolerance - _EPSILON:
+                    reasons.append(Reason(dataset, None, metric, previous_mean, new_mean, tolerance))
+                elif new_mean > previous_mean + tolerance + _EPSILON:
                     quality[metric] = new_mean
             if rebaseline:
                 quality = {m: v for m, v in quality.items() if m in result.quality}

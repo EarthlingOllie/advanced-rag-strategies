@@ -17,7 +17,8 @@ async def _judge_completion(*args, **kwargs):
 
     The pinned judge model rejects non-default temperature/top_p/top_k (see rag.models), and
     ragas sends temperature=0.01, top_p=0.1 by default on the litellm provider. They are dropped
-    here; determinism comes from the pinned model ID plus the gate's 0.05 tolerance.
+    here; determinism comes from the pinned model ID plus the gate's per-metric tolerance
+    (gate.TOLERANCES, ADR-0003).
     """
     for key in SAMPLING_PARAMS:
         kwargs.pop(key, None)
