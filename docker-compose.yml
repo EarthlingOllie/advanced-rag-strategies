@@ -1,5 +1,7 @@
 services:
   models:
+    # Prebuilt by .github/workflows/models-image.yml; `docker compose build` rebuilds it locally.
+    image: ghcr.io/earthlingollie/advanced-rag-strategies-models:latest
     build: ./models
     ports: ['7997:7997']
     healthcheck:

@@ -1,0 +1,1 @@
+{"id": "g1", "input": "Meal cap?", "target": "40 EUR per day.", "metadata": {"kind": "single", "source": "ragas", "evidence": ["capped at 40 EUR per day"], "fixture": {"chunks": ["Meals are capped at 40 EUR per day."], "context_recall": 0.9, "context_precision": 0.9, "faithfulness": 0.9, "factual_correctness": 0.9}}}

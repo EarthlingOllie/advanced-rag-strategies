@@ -1,0 +1,151 @@
+# Builds the Infinity models image (models/) and, on main only, publishes it to GHCR, so the eval
+# gate pulls a prebuilt image instead of rebuilding torch and re-downloading models on every run.
+#
+# Tags: the git tree hash of models/ (`git rev-parse HEAD:models`) and `latest`. Consumers do not
+# trust tags (GHCR tags are mutable, and any workflow with packages: write can push one). The
+# publish job records the pushed digest in a `models-image-<tree hash>` artifact; the eval gate
+# accepts that record only from a models-image.yml run on main of this repo, and pulls
+# `image@<digest>`. The refresh job re-uploads the newest record monthly, before it expires.
+#
+# Only main publishes: PR runs and dispatches on other branches build without pushing and get no
+# packages permission. Every publish rebuilds and moves both tags, so `latest` follows main even
+# when main returns to an earlier models/ tree. Publishes are never cancelled.
+name: models-image
+
+on:
+  push:
+    branches: [main]
+    paths: ['models/**']
+  pull_request:
+    paths: ['models/**']
+  workflow_dispatch:
+  schedule:
+    - cron: '23 4 1 * *'
+
+concurrency:
+  group: models-image-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  # PRs, and dispatches on any branch but main: build only.
+  build:
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+
+      - name: Build (no push)
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: models
+          push: false
+
+  publish:
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Compute image name and tag
+        id: meta
+        run: |
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          repo="${GITHUB_REPOSITORY#*/}"
+          echo "image=ghcr.io/${owner}/${repo,,}-models" >> "$GITHUB_OUTPUT"
+          echo "tag=$(git rev-parse HEAD:models)" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to GHCR
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+
+      - name: Build and push
+        id: build
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: models
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag }}
+            ${{ steps.meta.outputs.image }}:latest
+
+      - name: Record the digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          if ! [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::Unexpected image digest: ${DIGEST}"
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/record"
+          echo "$DIGEST" > "$RUNNER_TEMP/record/digest"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: models-image-${{ steps.meta.outputs.tag }}
+          path: ${{ runner.temp }}/record/digest
+          retention-days: 90
+          if-no-files-found: error
+
+  # Artifacts expire; re-upload main's current record so the eval gate keeps finding it. It
+  # copies a record from a trusted run (the same check the gate makes) and never rebuilds.
+  refresh:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Find main's record for the current models/ tree
+        id: record
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          name="models-image-$(git rev-parse HEAD:models)"
+          echo "name=${name}" >> "$GITHUB_OUTPUT"
+          run_ids=$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=${name}&per_page=100" \
+            | jq -r '[.artifacts[] | select(.expired | not)] | sort_by(.created_at) | reverse | .[].workflow_run.id')
+          for run_id in $run_ids; do
+            if gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}" \
+                | jq -e --arg repo "$GITHUB_REPOSITORY" '
+                    (.path | sub("@.*$"; "")) == ".github/workflows/models-image.yml"
+                    and (.event == "push" or .event == "workflow_dispatch" or .event == "schedule")
+                    and .head_branch == "main"
+                    and .head_repository.full_name == $repo' >/dev/null; then
+              gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name "$name" --dir "$RUNNER_TEMP/record"
+              if grep -Eqx 'sha256:[0-9a-f]{64}' "$RUNNER_TEMP/record/digest"; then
+                exit 0
+              fi
+            fi
+          done
+          echo "::error::No record for ${name} from main. Run models-image on main (Actions > models-image > Run workflow)."
+          exit 1
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ steps.record.outputs.name }}
+          path: ${{ runner.temp }}/record/digest
+          retention-days: 90
+          if-no-files-found: error

@@ -1,0 +1,8 @@
+# Review owners for the eval gate: the gate is defined by the PR it gates, so changes to it need
+# an owner's review. Takes effect with the ruleset's "Require review from Code Owners"
+# (docs/eval-gate-owner-checklist.md, step 4).
+/.github/                @EarthlingOllie
+/evals/gate.py           @EarthlingOllie
+/evals/gate_cli.py       @EarthlingOllie
+/evals/baseline.json     @EarthlingOllie
+/models/                 @EarthlingOllie
