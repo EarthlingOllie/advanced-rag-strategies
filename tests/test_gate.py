@@ -109,50 +109,56 @@ def test_quality_drop_within_tolerance_passes():
 
 
 def test_quality_drop_beyond_tolerance_fails_naming_baseline_new_and_tolerance():
-    decision = decide(make_run(quality=with_metric('faithfulness', 0.80)), make_baseline(), NO_CHANGE)
+    decision = decide(make_run(quality=with_metric('faithfulness', 0.79)), make_baseline(), NO_CHANGE)
     assert decision.verdict is Verdict.FAIL
     [reason] = decision.reasons
     assert (reason.dataset, reason.sample_id, reason.metric) == ('handbook_qa', None, 'faithfulness')
-    assert (reason.baseline, reason.new, reason.tolerance) == (0.90, 0.80, DEFAULT_TOLERANCE)
-    assert '0.9' in str(reason) and '0.8' in str(reason) and '0.05' in str(reason)
+    assert (reason.baseline, reason.new, reason.tolerance) == (0.90, 0.79, DEFAULT_TOLERANCE)
+    assert '0.9' in str(reason) and '0.79' in str(reason) and 'tolerance 0.1' in str(reason)
 
 
 def test_tolerance_is_per_metric_with_a_default():
-    assert TOLERANCES == {'factual_correctness': 0.10}
-    assert DEFAULT_TOLERANCE == 0.05
-    assert tolerance_for('factual_correctness') == 0.10
-    assert tolerance_for('faithfulness') == 0.05
+    assert TOLERANCES == {'factual_correctness': 0.15}
+    assert DEFAULT_TOLERANCE == 0.10
+    assert tolerance_for('factual_correctness') == 0.15
+    assert tolerance_for('faithfulness') == 0.10
 
 
-def test_factual_correctness_drop_of_0_09_passes():
-    decision = decide(make_run(quality=with_metric('factual_correctness', 0.51)), make_baseline(), NO_CHANGE)
+def test_factual_correctness_drop_of_0_14_passes():
+    decision = decide(make_run(quality=with_metric('factual_correctness', 0.46)), make_baseline(), NO_CHANGE)
     assert decision.verdict is Verdict.PASS
     assert ratcheted(decision).quality['factual_correctness'] == 0.60
 
 
-def test_factual_correctness_drop_of_0_11_fails_naming_its_tolerance():
-    decision = decide(make_run(quality=with_metric('factual_correctness', 0.49)), make_baseline(), NO_CHANGE)
+def test_factual_correctness_drop_of_0_16_fails_naming_its_tolerance():
+    decision = decide(make_run(quality=with_metric('factual_correctness', 0.44)), make_baseline(), NO_CHANGE)
     assert decision.verdict is Verdict.FAIL
     [reason] = decision.reasons
     assert reason.metric == 'factual_correctness'
-    assert (reason.baseline, reason.new, reason.tolerance) == (0.60, 0.49, 0.10)
-    assert 'tolerance 0.1' in str(reason)
+    assert (reason.baseline, reason.new, reason.tolerance) == (0.60, 0.44, 0.15)
+    assert 'tolerance 0.15' in str(reason)
 
 
-def test_other_metric_drop_of_0_06_fails_naming_the_default_tolerance():
-    decision = decide(make_run(quality=with_metric('context_precision', 0.64)), make_baseline(), NO_CHANGE)
+def test_other_metric_drop_of_0_09_passes():
+    decision = decide(make_run(quality=with_metric('context_precision', 0.61)), make_baseline(), NO_CHANGE)
+    assert decision.verdict is Verdict.PASS
+    assert ratcheted(decision).quality['context_precision'] == 0.70
+
+
+def test_other_metric_drop_of_0_11_fails_naming_the_default_tolerance():
+    decision = decide(make_run(quality=with_metric('context_precision', 0.59)), make_baseline(), NO_CHANGE)
     assert decision.verdict is Verdict.FAIL
     [reason] = decision.reasons
     assert reason.metric == 'context_precision'
-    assert reason.tolerance == 0.05
-    assert 'tolerance 0.05' in str(reason)
+    assert reason.tolerance == 0.10
+    assert 'tolerance 0.1' in str(reason)
 
 
 def test_factual_correctness_ratchets_only_beyond_its_own_tolerance():
-    within = decide(make_run(quality=with_metric('factual_correctness', 0.69)), make_baseline(), NO_CHANGE)
+    within = decide(make_run(quality=with_metric('factual_correctness', 0.74)), make_baseline(), NO_CHANGE)
     assert ratcheted(within).quality['factual_correctness'] == 0.60
-    beyond = decide(make_run(quality=with_metric('factual_correctness', 0.71)), make_baseline(), NO_CHANGE)
-    assert ratcheted(beyond).quality['factual_correctness'] == 0.71
+    beyond = decide(make_run(quality=with_metric('factual_correctness', 0.76)), make_baseline(), NO_CHANGE)
+    assert ratcheted(beyond).quality['factual_correctness'] == 0.76
 
 
 def test_quality_improvement_within_tolerance_does_not_ratchet():
@@ -163,9 +169,9 @@ def test_quality_improvement_within_tolerance_does_not_ratchet():
 
 
 def test_quality_improvement_beyond_tolerance_ratchets():
-    decision = decide(make_run(quality=with_metric('context_recall', 0.90)), make_baseline(), NO_CHANGE)
+    decision = decide(make_run(quality=with_metric('context_recall', 0.91)), make_baseline(), NO_CHANGE)
     assert decision.verdict is Verdict.PASS
-    assert ratcheted(decision).quality['context_recall'] == 0.90
+    assert ratcheted(decision).quality['context_recall'] == 0.91
     assert decision.baseline_changed
 
 

@@ -28,7 +28,7 @@ uv run python evals/gate_cli.py run --stage retrieval --base-ref origin/main
 uv run python evals/gate_cli.py run --stage quality --base-ref origin/main
 ```
 
-Exit codes: `0` pass, `1` the gate fails (every failing sample or metric is printed with its baseline value, new value and the tolerance it was judged against: 0.10 for `factual_correctness`, 0.05 for the other quality metrics, see ADR-0003), `2` an error (bad arguments, an incomplete run, logs that cannot be read, or anything unexpected).
+Exit codes: `0` pass, `1` the gate fails (every failing sample or metric is printed with its baseline value, new value and the tolerance it was judged against: 0.15 for `factual_correctness`, 0.10 for the other quality metrics, see ADR-0003), `2` an error (bad arguments, an incomplete run, logs that cannot be read, or anything unexpected).
 
 `--base-ref REF` sets three things:
 

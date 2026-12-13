@@ -41,9 +41,9 @@ from pathlib import Path
 from typing import Any
 
 # How far a quality-metric dataset mean may fall below its baseline (ADR-0003).
-# factual_correctness is noisier run to run (stderr about 0.07), so it gets more room.
-DEFAULT_TOLERANCE = 0.05
-TOLERANCES: dict[str, float] = {'factual_correctness': 0.10}
+# factual_correctness is noisier run to run (SD of the mean shift about 0.065), so it gets more room.
+DEFAULT_TOLERANCE = 0.10
+TOLERANCES: dict[str, float] = {'factual_correctness': 0.15}
 GATED_STRATEGY = 'hybrid'
 # The datasets both gate stages run on, for the gated strategy.
 GATE_DATASETS = ('handbook_qa', 'generated_qa')

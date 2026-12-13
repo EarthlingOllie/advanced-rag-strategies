@@ -16,7 +16,7 @@ Terms used by the eval gate. Use them, as written here, in code names, CLI outpu
 
 **Baseline** — the committed record of what "good" currently looks like for the gated strategy (`evals/baseline.json`), keyed by gated strategy, then dataset. Per dataset it holds the dataset hash, the generation and judge model IDs, the per-sample evidence-hit scores and the per-metric quality means. It is written only by the gate decision's ratchet output, never by hand.
 
-**Tolerance** — how far a dataset's quality-metric mean may fall below its baseline before the gate fails: 0.10 for `factual_correctness`, 0.05 for every other quality metric ([ADR-0003](docs/adr/0003-per-metric-tolerance.md)). It absorbs judge noise. It does not apply to evidence hit, which is deterministic.
+**Tolerance** — how far a dataset's quality-metric mean may fall below its baseline before the gate fails: 0.15 for `factual_correctness`, 0.10 for every other quality metric ([ADR-0003](docs/adr/0003-per-metric-tolerance.md)). It absorbs judge noise. It does not apply to evidence hit, which is deterministic.
 
 **Regression** — a result worse than the baseline by more than the gate allows:
 - evidence hit: any sample whose score is below its baseline score (no tolerance);
